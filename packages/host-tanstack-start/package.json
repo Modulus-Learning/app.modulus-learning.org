@@ -44,7 +44,6 @@
     "clean": "rm -rf node_modules dist .turbo",
     "build": "rm -rf dist && tsc -p tsconfig.build.json && tsc-alias -p tsconfig.build.json && node scripts/copy-assets.mjs && node scripts/check-dist.mjs",
     "dev": "chokidar \"src/**/*\" -c \"npm-run-all build\"",
-    "devlti": "chokidar \"src/**/*\" -c \"npm-run-all build\"",
     "lint": "biome check --write --diagnostic-level=error",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --mode=jsdom && vitest run --mode=node --passWithNoTests",

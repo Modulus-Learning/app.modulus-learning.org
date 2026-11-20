@@ -8,12 +8,6 @@
       "port": 3000
     },
     {
-      "name": "gradebook-lti",
-      "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@modulus-learning/gradebook", "devlti"],
-      "port": 3000
-    },
-    {
       "name": "agent",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--filter", "@modulus-learning/agent", "dev"]

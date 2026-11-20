@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 
@@ -6,7 +7,7 @@ import { modulus, modulusNitroOptions } from '@modulus-learning/host-tanstack-st
 import tailwindcss from '@tailwindcss/vite'
 import viteReact from '@vitejs/plugin-react'
 import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 
 // Dependencies such as @base-ui/react and @tanstack/react-router mark their
 // modules `'use client'`, a React Server Components directive with no meaning in
@@ -25,15 +26,34 @@ const onwarn = (warning: BundlerWarning, warn: (warning: BundlerWarning) => void
   warn(warning)
 }
 
-// `devlti` serves HTTPS on the LTI dev host, as Canvas will not launch
-// against plain HTTP. The certs are local-only (see CLAUDE.md).
-const https =
-  process.env.DEV_HTTPS === 'true'
-    ? { key: readFileSync('./certs/local.key'), cert: readFileSync('./certs/local.crt') }
-    : undefined
+// The dev server runs on plain HTTP at localhost unless a machine opts in to
+// HTTPS. Canvas will not launch an LTI tool over plain HTTP, so an LTI
+// development machine sets these in its gitignored `.env.local`:
+//
+//   DEV_HTTPS=true
+//   DEV_HOST=modulus.local                (optional)
+//   DEV_HTTPS_KEY=./certs/local.key       (optional; this is the default)
+//   DEV_HTTPS_CERT=./certs/local.crt      (optional; this is the default)
+//
+// Vite does not load `.env*` files into `process.env` before reading this
+// config, so they are loaded here. Cert paths resolve from this directory.
+type DevServer = { host?: string; https?: { key: Buffer; cert: Buffer } }
+const devServer = (mode: string): DevServer => {
+  const env = loadEnv(mode, import.meta.dirname, '')
+  const host = env.DEV_HOST || undefined
+  if (env.DEV_HTTPS !== 'true') return { host }
+  const read = (path: string) => readFileSync(resolve(import.meta.dirname, path))
+  return {
+    host,
+    https: {
+      key: read(env.DEV_HTTPS_KEY || './certs/local.key'),
+      cert: read(env.DEV_HTTPS_CERT || './certs/local.crt'),
+    },
+  }
+}
 
-export default defineConfig({
-  server: { port: 3000, https },
+export default defineConfig(({ command, mode }) => ({
+  server: { port: 3000, ...(command === 'serve' ? devServer(mode) : {}) },
   resolve: {
     tsconfigPaths: true,
   },
@@ -54,4 +74,4 @@ export default defineConfig({
     viteReact(),
   ],
   clearScreen: false,
-})
+}))

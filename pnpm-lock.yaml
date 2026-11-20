@@ -369,9 +369,6 @@ importers:
       cookie:
         specifier: ^2.0.2
         version: 2.0.2
-      cross-env:
-        specifier: ^10.1.0
-        version: 10.1.0
       escape-html:
         specifier: ^1.0.3
         version: 1.0.3

@@ -6,7 +6,6 @@
   "scripts": {
     "clean": "rm -rf node_modules .output .nitro .tanstack build dist .turbo",
     "dev": "vite dev",
-    "devlti": "cross-env DEV_HTTPS=true NODE_OPTIONS=--use-openssl-ca vite dev --host modulus.infonomic.local",
     "build": "vite build",
     "start": "node --env-file-if-exists=.env --env-file-if-exists=.env.local .output/server/index.mjs",
     "lint": "biome check --write --diagnostic-level=error",
@@ -45,7 +44,6 @@
     "bcryptjs": "^3.0.3",
     "clsx": "^2.1.1",
     "cookie": "^2.0.2",
-    "cross-env": "^10.1.0",
     "escape-html": "^1.0.3",
     "googleapis": "^190.0.0",
     "gray-matter": "^4.0.3",

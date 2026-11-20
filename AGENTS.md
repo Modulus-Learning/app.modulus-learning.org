@@ -56,12 +56,16 @@ tests load `packages/core/.env.test`; its database development commands use
 runs on port 3000; `pnpm --filter @modulus-learning/gradebook start` serves the built
 `.output/` with `.env` and then `.env.local` loaded, as `vite dev` does.
 
-For LTI work use `pnpm --filter @modulus-learning/gradebook devlti`, which serves
-HTTPS (Vite, `DEV_HTTPS=true`) on the host `modulus.infonomic.local` — Canvas
-will not launch against plain HTTP. It expects a local keypair at
-`apps/gradebook/certs/local.key` and `local.crt`; that directory is not in the
-repo, so generate the certs and add the host to `/etc/hosts` before the script
-will start.
+For LTI work, serve HTTPS instead — Canvas will not launch against plain HTTP.
+`vite.config.ts` reads `DEV_HTTPS`, `DEV_HOST`, `DEV_HTTPS_KEY`, and
+`DEV_HTTPS_CERT` from `apps/gradebook/.env.local` (see `.env.example`), so
+`pnpm dev` serves HTTPS only on a machine that sets them. The key and
+certificate default to `apps/gradebook/certs/local.key` and `local.crt`; that
+directory is not in the repo, so generate the certs and add the host (for
+example `modulus.local`) to `/etc/hosts` first. If the certs come
+from a local certificate authority, export `NODE_EXTRA_CA_CERTS` pointing at
+its certificate so the server trusts its own URL; `turbo.json` passes that
+variable through.
 
 ## Commands
 

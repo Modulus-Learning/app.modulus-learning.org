@@ -41,7 +41,6 @@
     "clean": "rm -rf node_modules build dist .turbo",
     "build": "rm -rf dist && rolldown -c",
     "dev": "rm -rf dist && rolldown -c -w",
-    "devlti": "rm -rf dist && rolldown -c -w",
     "lint": "biome check --write --diagnostic-level=error",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --mode=jsdom && vitest run --mode=node --passWithNoTests",

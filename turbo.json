@@ -13,12 +13,6 @@
       "env": ["NODE_ENV"],
       "persistent": true
     },
-    "devlti": {
-      "cache": false,
-      "outputs": [],
-      "env": ["NODE_ENV"],
-      "persistent": true
-    },
     "dev:seed": {
       "cache": false,
       "persistent": true
@@ -50,6 +44,7 @@
       "dependsOn": ["^start"]
     }
   },
+  "globalPassThroughEnv": ["NODE_EXTRA_CA_CERTS"],
   "globalEnv": [
     "PORT",
     "NODE_ENV",
