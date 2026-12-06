@@ -107,8 +107,14 @@ existing release commit and version as described above:
 
 ### Gates before versioning
 
-Run from the repository root. These gates build and pack packages. Stop before
-versioning or publication if any fails:
+Run from the repository root. These gates build and pack packages. Run them
+**one after another, in this order**: never in parallel or in the background
+alongside another gate, because they write to the same `dist/` directories.
+`schema:baseline` runs `tsc -p tsconfig.json`, which compiles tests and seeds
+into `packages/core/dist`. If that overlaps `pnpm run ci`, `check:packages`
+fails with "repository-only files in the archive". If that happens, rebuild with
+`pnpm -F @modulus-learning/core build` and rerun `pnpm check:packages`. Stop
+before versioning or publication if any gate fails:
 
 ```sh
 pnpm run ci                                              # the main CI job

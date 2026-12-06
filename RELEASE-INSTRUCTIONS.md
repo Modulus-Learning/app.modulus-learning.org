@@ -45,7 +45,10 @@ release remains valid. A release never deploys the gradebook.
 ## Steps
 
 1. **Gates.** Run the main CI job, schema checks, and the separate packed-install
-   job from the repository root:
+   job from the repository root, one after another in this order. Never run
+   two gates at the same time: they write to the same `dist/` directories, and
+   `schema:baseline` compiles core's tests and seeds into `packages/core/dist`,
+   which makes an overlapping `check:packages` fail.
 
    ```sh
    pnpm run ci
