@@ -3,19 +3,26 @@ import { eq } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { v7 as uuidv7 } from 'uuid'
 
+import { DEFAULT_SCOPE_ID } from '../schema/constants.js'
 import { adminPermissions } from '../schema/source/admin-permissions.js'
 import { adminRoleAdminUser } from '../schema/source/admin-role-admin-user.js'
 import { adminRoles } from '../schema/source/admin-roles.js'
 import { adminUsers } from '../schema/source/admin-users.js'
 import { permissions } from '../schema/source/permissions.js'
 import { roles } from '../schema/source/roles.js'
+import { scopes } from '../schema/source/scopes.js'
 import { ADMIN_ROLES, ROLES } from './reference-data.js'
 import type * as schema from '../schema/index.js'
 
 /**
- * Production bootstrap. Repeatable and non-destructive: it creates reference
- * roles that are missing, grants their permissions only when it creates them,
- * and never alters or deletes an existing row.
+ * Production bootstrap. Repeatable and non-destructive: it creates the default
+ * scope and the reference roles that are missing, grants permissions only to
+ * roles it creates, and never alters or deletes an existing row.
+ *
+ * The default scope is the row every unscoped launch, progress record and page
+ * state refers to. The baseline is schema only, and `modulus db init` records
+ * the release script that inserts the row as already applied, so a new
+ * installation gets it here.
  */
 
 type DB = NodePgDatabase<typeof schema>
@@ -23,11 +30,19 @@ type DB = NodePgDatabase<typeof schema>
 export type BootstrapResult = {
   adminRoles: string[]
   roles: string[]
+  defaultScope: boolean
 }
 
 export const bootstrapReferenceData = async (db: DB): Promise<BootstrapResult> =>
   db.transaction(async (tx) => {
-    const created: BootstrapResult = { adminRoles: [], roles: [] }
+    const created: BootstrapResult = { adminRoles: [], roles: [], defaultScope: false }
+
+    const [scope] = await tx
+      .insert(scopes)
+      .values({ id: DEFAULT_SCOPE_ID })
+      .onConflictDoNothing({ target: scopes.id })
+      .returning({ id: scopes.id })
+    created.defaultScope = scope != null
 
     for (const { abilities, ...role } of ADMIN_ROLES) {
       const [row] = await tx

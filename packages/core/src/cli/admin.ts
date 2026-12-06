@@ -53,6 +53,9 @@ export const runBootstrap = async (options: CliOptions): Promise<number> => {
     console.log(
       names.length === 0 ? 'reference roles already present' : `created roles: ${names.join(', ')}`
     )
+    console.log(
+      created.defaultScope ? 'created the default scope' : 'default scope already present'
+    )
     return 0
   } finally {
     await client.end()

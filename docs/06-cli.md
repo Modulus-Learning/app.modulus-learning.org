@@ -33,10 +33,10 @@ pnpm exec modulus --help
 | Command | Effect |
 | --- | --- |
 | `modulus db status` | Reports applied, pending, and unknown release scripts; returns a non-zero status when the schema is not current |
-| `modulus db init` | Applies the baseline to an empty database and creates reference roles and permissions |
+| `modulus db init` | Applies the baseline to an empty database and creates the default scope and the reference roles and permissions |
 | `modulus db upgrade` | Applies unapplied release scripts |
 | `modulus db adopt --through <script>` | Records the release-script ledger for an existing schema after its compatibility has been established |
-| `modulus bootstrap` | Creates missing reference roles and permissions |
+| `modulus bootstrap` | Creates the default scope and the reference roles and permissions, where missing |
 | `modulus admin create --email <address>` | Creates an administrator; accepts optional given/family names and `--password-stdin` |
 | `modulus keys generate` | Prints fresh installation keys and a session secret; does not write a file |
 

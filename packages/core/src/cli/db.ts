@@ -27,6 +27,7 @@ export const runDb = async (
         console.log(`initialised the schema at ${scripts.at(-1)?.name ?? 'baseline'}`)
         const created = await bootstrapReferenceData(drizzleFor(client))
         console.log(`created roles: ${[...created.adminRoles, ...created.roles].join(', ')}`)
+        if (created.defaultScope) console.log('created the default scope')
         return 0
       }
       case 'upgrade': {

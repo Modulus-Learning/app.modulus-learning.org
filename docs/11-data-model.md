@@ -459,10 +459,11 @@ a maintenance script; neither is a migration. How the scripts are applied at
 deploy time, and what the boot check does with the ledger, is described in
 [Deployment](./19-deployment.md#database-schema-at-release).
 
-- **The production bootstrap** (`database/bootstrap/`) creates the reference
+- **The production bootstrap** (`database/bootstrap/`) creates the default
+  scope row, which the baseline, being schema only, does not, and the reference
   roles and their permissions — the admin roles Manager, User, and Guest, and
   the app roles Everyone, Instructor, and Learner — from
-  `database/bootstrap/reference-data.ts`. It inserts only missing roles, grants
+  `database/bootstrap/reference-data.ts`. It inserts only missing rows, grants
   permissions only to roles it creates, and never changes or deletes a row, so
   it is safe to run repeatedly. `modulus db init` runs it; `modulus bootstrap`
   runs it on its own. `modulus admin create` adds an administrator with the

@@ -337,7 +337,7 @@ described in [Data Model](./11-data-model.md#migrations--seeds).
 
 | Command | What it does |
 | --- | --- |
-| `modulus db init` | Empty database only: applies the baseline, records every shipped script as applied, and runs the bootstrap (reference roles and permissions). |
+| `modulus db init` | Empty database only: applies the baseline, records every shipped script as applied, and runs the bootstrap (the default scope, and reference roles and permissions). |
 | `modulus db upgrade` | Applies unapplied release scripts in name order. Refuses a database with no ledger, a changed script, or scripts this build does not know. |
 | `modulus db status` | Reports whether the schema is current; exits non-zero if it is not. |
 | `modulus db adopt --through <script>` | Starts the ledger for a database maintained by hand, recording every shipped script up to and including `<script>` as applied. |
