@@ -1,5 +1,14 @@
 # @modulus-learning/core
 
+## 0.13.2
+
+### Patch Changes
+
+- d146d59: fixed `modulus db init` leaving a new database without the default scope row, which made direct activity launches fail with "activity scope not found": the bootstrap now creates the row, and the `2026-12-06-001-create-default-scope.sql` release script adds it to installations already initialised, on their next `modulus db upgrade`
+- fixed `modulus db init` leaving new databases without the default scope row, and added a release script that creates it on `modulus db upgrade`
+- Updated dependencies
+  - @modulus-learning/lti@0.13.2
+
 ## 0.13.1
 
 ### Patch Changes

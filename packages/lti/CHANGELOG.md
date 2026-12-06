@@ -1,5 +1,11 @@
 # @modulus-learning/lti
 
+## 0.13.2
+
+### Patch Changes
+
+- fixed `modulus db init` leaving new databases without the default scope row, and added a release script that creates it on `modulus db upgrade`
+
 ## 0.13.1
 
 ### Patch Changes

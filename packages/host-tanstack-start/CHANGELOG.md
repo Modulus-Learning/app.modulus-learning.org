@@ -1,5 +1,15 @@
 # @modulus-learning/host-tanstack-start
 
+## 0.13.2
+
+### Patch Changes
+
+- fixed `modulus db init` leaving new databases without the default scope row, and added a release script that creates it on `modulus db upgrade`
+- Updated dependencies [d146d59]
+- Updated dependencies
+  - @modulus-learning/core@0.13.2
+  - @modulus-learning/lti@0.13.2
+
 ## 0.13.1
 
 ### Patch Changes
