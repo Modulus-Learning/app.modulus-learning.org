@@ -36,10 +36,12 @@ const onwarn = (warning: BundlerWarning, warn: (warning: BundlerWarning) => void
 //   DEV_HTTPS_CERT=./certs/local.crt      (optional; this is the default)
 //
 // Vite does not load `.env*` files into `process.env` before reading this
-// config, so they are loaded here. Cert paths resolve from this directory.
+// config, so they are loaded here. Only `DEV_*` variables are loaded: Vite
+// logs the loaded set under `DEBUG=vite:env`, and the rest of `.env.local` and
+// the process environment hold secrets. Cert paths resolve from this directory.
 type DevServer = { host?: string; https?: { key: Buffer; cert: Buffer } }
 const devServer = (mode: string): DevServer => {
-  const env = loadEnv(mode, import.meta.dirname, '')
+  const env = loadEnv(mode, import.meta.dirname, 'DEV_')
   const host = env.DEV_HOST || undefined
   if (env.DEV_HTTPS !== 'true') return { host }
   const read = (path: string) => readFileSync(resolve(import.meta.dirname, path))
