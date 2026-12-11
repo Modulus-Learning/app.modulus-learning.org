@@ -1,5 +1,13 @@
 # @modulus-learning/lms-canvas
 
+## 0.13.3
+
+### Patch Changes
+
+- added a `siteFooter` option to `createModulusRootRoute` in **`@modulus-learning/host-tanstack-start`** so an installation can replace the packaged footer on the sign-in and signed-in layouts
+- Updated dependencies
+  - @modulus-learning/lti@0.13.3
+
 ## 0.13.2
 
 ### Patch Changes
