@@ -26,7 +26,8 @@ may run background jobs. Applications use public package exports.
 The package's CSS sits in cascade layers below an installation's `overrides`
 layer, and the package exports the stylesheets an installation's entry imports.
 [Styling and Themes](./26-styling-and-themes.md) describes the layer contract,
-the theme contexts, and the stylesheet exports.
+the theme contexts, the stylesheet exports, and how an installation replaces the
+footer of the packaged layouts.
 
 ## Application Responsibilities
 

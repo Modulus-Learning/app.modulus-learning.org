@@ -7,8 +7,9 @@ import type { Locale } from '@/i18n/i18n-config'
 /**
  * The packaged footer, shown by the sign-in/sign-up forms and the learner
  * dashboard layouts (and by the gradebook's public pages). It links only to
- * pages every installation has, plus the Modulus documentation, so it suits
- * any installation until footers become configurable.
+ * pages every installation has, plus the Modulus documentation. An installation
+ * replaces it in those layouts with the `siteFooter` option of
+ * `createModulusRootRoute` (see `site-footer-slot.tsx`).
  */
 
 interface FooterLink {

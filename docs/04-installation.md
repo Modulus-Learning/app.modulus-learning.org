@@ -241,6 +241,11 @@ expects `favicon-96x96.png`, `favicon.svg`, `favicon.ico`, and
 `apple-touch-icon.png` in your `public/` directory. Omit `analytics` to render no
 analytics script.
 
+To replace the footer of the packaged sign-in and signed-in layouts, pass your
+component as `siteFooter`.
+[Replacing the Site Footer](./26-styling-and-themes.md#replacing-the-site-footer)
+describes the option and the styling rule the component must follow.
+
 Every page route follows one pattern — the factory module path mirrors the
 route file's path:
 
@@ -373,11 +378,12 @@ wrong schema.
   `apps/gradebook/src/routes`". A packaged manifest and a check that reports
   missing or moved route files are planned in
   `specs/2026-10-28-modulus-packaging-and-distribution-spec.md`.
-- **Branding is minimal.** The root route takes a title, icons, and analytics,
-  and your stylesheet can theme the public pages as described in
-  [Styling and Themes](./26-styling-and-themes.md). The app bar and footer
-  still show the Modulus logo; the footer links to Home (`/`), About (`/about`)
-  and the Modulus docs, so give your installation an `/about` page.
+- **Branding is minimal.** The root route takes a title, icons, analytics, and
+  a site footer, and your stylesheet can theme the public pages as described in
+  [Styling and Themes](./26-styling-and-themes.md). The app bar still shows the
+  Modulus logo. Unless you supply `siteFooter`, the packaged footer links to
+  Home (`/`), About (`/about`) and the Modulus docs, so give your installation
+  an `/about` page.
 - **LMS composition.** Canvas support is provided by `@modulus-learning/lms-canvas`,
   selected explicitly in the server entry shown above. Additional LMS adapters
   remain future work; [LMS Integration](./08-lms-integration.md) describes the boundary.

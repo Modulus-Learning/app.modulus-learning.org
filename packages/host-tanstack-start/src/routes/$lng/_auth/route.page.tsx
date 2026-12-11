@@ -7,7 +7,7 @@ import { UserSessionProvider } from '@/modules/app/session/provider'
 import { AppBarInside } from '@/ui/components/app-bar-inside/index'
 import { NotFoundView } from '@/ui/components/not-found-view'
 import { RouteFocusManager } from '@/ui/components/route-focus-manager'
-import { SiteFooter } from '@/ui/components/site-footer'
+import { SiteFooterSlot } from '@/ui/components/site-footer-slot'
 
 function AuthChrome({ children }: { children: React.ReactNode }) {
   const { lng } = useParams({ strict: false })
@@ -18,7 +18,7 @@ function AuthChrome({ children }: { children: React.ReactNode }) {
       <main id="main-content" className="flex flex-1 flex-col">
         {children}
       </main>
-      <SiteFooter lng={lng} />
+      <SiteFooterSlot lng={lng} />
       <ScrollToTop />
     </div>
   )

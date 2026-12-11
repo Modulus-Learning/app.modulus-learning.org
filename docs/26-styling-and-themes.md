@@ -1,7 +1,7 @@
 ---
 title: "Styling and Themes"
 path: "styling-and-themes"
-summary: "How Modulus orders its CSS in cascade layers, how an installation adds its stylesheet entry and themes its public pages without reaching the learner dashboard or admin area, the theme contexts it can target, the checks that hold the contract, and what changes for an existing installation on upgrade."
+summary: "How Modulus orders its CSS in cascade layers, how an installation adds its stylesheet entry and themes its public pages without reaching the learner dashboard or admin area, the theme contexts it can target, how it replaces the footer of the packaged layouts, the checks that hold the contract, and what changes for an existing installation on upgrade."
 ---
 
 # Styling and Themes
@@ -248,6 +248,72 @@ Tailwind theme variables are global, so the change reaches utilities used in
 the admin area. Change shared colours and fonts on the scoped public root
 instead.
 
+## Replacing the Site Footer
+
+The packaged `_forms` layout (sign-in, sign-up, start-activity) and `_auth`
+layout (learner dashboard, account) render the packaged `SiteFooter`: the
+Modulus logo, a credit line, the reCAPTCHA notice, and links to Home, About and
+the Modulus docs. To render your own footer in both layouts, pass a component as
+the `siteFooter` option of `createModulusRootRoute`:
+
+```tsx
+// packages/host-tanstack-start/src/routes/__root.route.tsx (excerpt)
+export interface RootRouteOptions {
+  // …
+  siteFooter?: ComponentType<SiteFooterProps>
+}
+
+// packages/host-tanstack-start/src/ui/components/site-footer-slot.tsx (excerpt)
+export interface SiteFooterProps {
+  lng: Locale
+}
+```
+
+```tsx
+// src/routes/__root.tsx in your installation
+import { createModulusRootRoute } from '@modulus-learning/host-tanstack-start/routes/__root.route'
+
+import { SiteFooter } from '../ui/components/site-footer'
+import '../ui/styles/global.css'
+
+export const Route = createModulusRootRoute({
+  appTitle: 'Modulus',
+  siteFooter: SiteFooter,
+})
+```
+
+The root route provides the component through React context, and both layouts
+read it when they render, on the server and in the browser. Your `_auth` and
+`_forms` route files do not change. Without the option, both layouts render the
+packaged footer, as before.
+
+| Layout | Footer | Context |
+|---|---|---|
+| `_public` (installation-owned) | Whatever your layout renders; it can import the same component | `public` |
+| `_forms` | `siteFooter`, or the packaged `SiteFooter` | `public` |
+| `_auth` | `siteFooter`, or the packaged `SiteFooter` | `protected` |
+| `_admin` | The packaged `AdminFooter`, always | `protected` |
+
+The component receives `lng`, the current locale, and nothing else. Three rules
+follow from where it renders:
+
+- **Style it with package tokens and utilities only.** `_auth` is the
+  `protected` context, and rules you scope to
+  `:root[data-theme-context="public"]` do not apply there. A class or custom
+  property that your stylesheet defines only inside that scope has no value on
+  the dashboard and account pages, so a footer that depends on one renders
+  without it. Use the package's Tailwind utilities and tokens, such as the
+  `bg-canvas-800` background of the packaged footer, and check the footer on
+  the dashboard as well as on sign-in.
+- **Keep the reCAPTCHA notice if you use reCAPTCHA.** The packaged footer
+  carries the notice for the sign-in and sign-up forms; a replacement takes over
+  that responsibility.
+- **Link only to pages your installation serves.** The component decides its
+  own links.
+
+The admin area keeps `AdminFooter`. An instance in `admin` deployment mode does
+not serve the public pages, so that footer links nowhere in the public site.
+
 ## Writing Rules Inside @scope
 
 A scope rooted at `<html>` matches only elements *below* the root. `<html>` also
@@ -298,12 +364,13 @@ These changes arrive in the release that introduced the layer contract:
 
 ## Honest Notes & Open Questions
 
-- **Branding of the app bar and footer.** The public app bar and footer still
-  show the Modulus logo, and the footer links only to Home, About and the
-  Modulus docs. Installation branding for the public pages may come later; it
-  will not reach the dashboard or admin, which keep the Modulus chrome.
-  `appTitle` and `icons` remain the only branding options of
-  `createModulusRootRoute`.
+- **Branding of the app bar.** The packaged app bars still show the Modulus
+  logo. Installation branding for the public app bar may come later; it will
+  not reach the dashboard or admin, which keep the Modulus chrome. `appTitle`,
+  `icons` and `siteFooter` are the branding options of `createModulusRootRoute`,
+  and `siteFooter` is the only one that changes the dashboard.
+- **A supplied footer is not checked.** Nothing verifies that a `siteFooter`
+  component avoids public-scoped styles; check it in both theme contexts.
 - **Intent tokens sit in `modulus-base`.** The kit defines its intent tokens in
   `infonomic-functional`, above `modulus-theme`, so the Modulus values live in
   `modulus-base`. An installation overrides either kind in `overrides`, so this

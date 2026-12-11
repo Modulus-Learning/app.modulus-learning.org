@@ -156,7 +156,8 @@ Consumer setup examples await downstream validation.
 ### [Styling and Themes](./26-styling-and-themes.md) — Draft
 The CSS cascade-layer contract the packages follow, the theme contexts, the
 stylesheet exports an installation's entry imports, how to theme the public
-pages without reaching the dashboard or admin area, and the upgrade steps.
+pages without reaching the dashboard or admin area, how to replace the footer
+of the packaged layouts, and the upgrade steps.
 
 ### [LMS Integration Packages](./08-lms-integration.md) — Draft
 The implemented shared LTI contracts and Canvas adapter, how the application

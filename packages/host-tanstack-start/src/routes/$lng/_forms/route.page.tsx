@@ -6,7 +6,7 @@ import { SessionIdentity } from '@/lib/session/session-identity'
 import { SessionRecovery } from '@/lib/session/session-recovery'
 import { UserSessionProvider } from '@/modules/app/session/provider'
 import { AppBarFront } from '@/ui/components/app-bar-front/index'
-import { SiteFooter } from '@/ui/components/site-footer'
+import { SiteFooterSlot } from '@/ui/components/site-footer-slot'
 
 export const Page = function FormsLayout() {
   const { lng } = useParams({ strict: false })
@@ -20,7 +20,7 @@ export const Page = function FormsLayout() {
         <main id="main-content" className="flex flex-1 flex-col">
           <Outlet />
         </main>
-        <SiteFooter lng={lng} />
+        <SiteFooterSlot lng={lng} />
         <ScrollToTop />
       </div>
     </UserSessionProvider>

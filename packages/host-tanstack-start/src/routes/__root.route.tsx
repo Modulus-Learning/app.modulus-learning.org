@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import {
   createRootRoute,
   getRouteApi,
@@ -19,6 +19,7 @@ import { i18nConfig, type Locale } from '@/i18n/i18n-config'
 import { getRootConfigFn } from '@/lib/public-config'
 import { ConsoleCredit } from '@/ui/components/console-credit'
 import { RouteAnnouncer } from '@/ui/components/route-announcer'
+import { type SiteFooterProps, SiteFooterProvider } from '@/ui/components/site-footer-slot'
 import { EarlyThemeDetector } from '@/ui/theme/early-theme-detector'
 import { ThemeProviderBase } from '@/ui/theme/provider-base'
 
@@ -30,6 +31,14 @@ export interface RootRouteOptions {
   icons?: Array<Record<string, string>>
   /** Plausible-compatible analytics, rendered when `ANALYTICS_ENABLED` is true. */
   analytics?: { domain: string; src: string; api: string }
+  /**
+   * The footer of the packaged `_forms` (sign-in, sign-up, start-activity) and
+   * `_auth` (dashboard, account) layouts, in place of the packaged `SiteFooter`.
+   * `_auth` is the `protected` theme context, which installation CSS scoped to
+   * the public pages does not reach, so the component may rely only on package
+   * tokens and utilities. The admin area keeps its own footer.
+   */
+  siteFooter?: ComponentType<SiteFooterProps>
 }
 
 const DEFAULT_ICONS = [
@@ -45,7 +54,7 @@ const DEFAULT_ICONS = [
  * decides, during render, so the attributes ship in SSR markup.
  */
 export const createModulusRootRoute = (options: RootRouteOptions = {}) => {
-  const { appTitle = 'Modulus', icons = DEFAULT_ICONS, analytics } = options
+  const { appTitle = 'Modulus', icons = DEFAULT_ICONS, analytics, siteFooter } = options
 
   const Route = createRootRoute({
     // Read once per full page load: these values cannot change during a session.
@@ -61,7 +70,7 @@ export const createModulusRootRoute = (options: RootRouteOptions = {}) => {
       ],
       links: icons,
     }),
-    component: RootComponent,
+    component: () => <RootComponent siteFooter={siteFooter} />,
   })
 
   return Route
@@ -85,7 +94,7 @@ function useDocumentContext() {
 
 const rootRoute = getRouteApi('__root__')
 
-function RootComponent() {
+function RootComponent({ siteFooter }: Pick<RootRouteOptions, 'siteFooter'>) {
   const { publicConfig, analyticsEnabled, analytics } = rootRoute.useLoaderData()
   return (
     <RootDocument analyticsEnabled={analyticsEnabled} analytics={analytics}>
@@ -94,7 +103,9 @@ function RootComponent() {
           <ToastProvider timeout={5000}>
             <ProgressBarProvider>
               <DrawerProvider>
-                <Outlet />
+                <SiteFooterProvider footer={siteFooter}>
+                  <Outlet />
+                </SiteFooterProvider>
               </DrawerProvider>
             </ProgressBarProvider>
             <ToastViewport position="bottom-right" />
