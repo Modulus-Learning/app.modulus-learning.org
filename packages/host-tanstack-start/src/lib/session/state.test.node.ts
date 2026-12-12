@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { classifySession, toSessionHint } from './state'
+import { classifySession, toBrowserSession, toRefusalHint, toSessionHint } from './state'
 
 const session = { user: { id: 'u1' }, abilities: [] }
 
@@ -87,5 +87,36 @@ describe('toSessionHint', () => {
     expect(toSessionHint(undefined)).toEqual({ origin: 'other' })
     expect(toSessionHint(null)).toEqual({ origin: 'other' })
     expect(toSessionHint('lti')).toEqual({ origin: 'other' })
+  })
+})
+
+describe('toRefusalHint', () => {
+  test('a refusal naming no origin and no replay carries no hint', () => {
+    expect(toRefusalHint(undefined)).toBeUndefined()
+    expect(toRefusalHint({})).toBeUndefined()
+    expect(toRefusalHint({ cause: 'other' })).toBeUndefined()
+  })
+
+  test('an admin replay is other + replay; a named origin collapses', () => {
+    expect(toRefusalHint({ cause: 'replay' })).toEqual({ origin: 'other', cause: 'replay' })
+    expect(toRefusalHint({ origin: 'github' })).toEqual({ origin: 'other' })
+    expect(toRefusalHint({ origin: 'lti', cause: 'replay' })).toEqual({
+      origin: 'lti',
+      cause: 'replay',
+    })
+  })
+})
+
+describe('toBrowserSession', () => {
+  test('projects a raw origin and leaves the rest', () => {
+    const session = { sid: 's', user: { id: 'u1' }, abilities: ['a'], origin: 'google' }
+    expect(toBrowserSession(session)).toEqual({ ...session, origin: 'other' })
+    expect(toBrowserSession({ ...session, origin: 'lti' }).origin).toBe('lti')
+    expect(session.origin).toBe('google')
+  })
+
+  test('leaves a session without an origin (admin) untouched', () => {
+    const admin = { user: { id: 'a1' }, abilities: [] }
+    expect(toBrowserSession(admin)).toBe(admin)
   })
 })

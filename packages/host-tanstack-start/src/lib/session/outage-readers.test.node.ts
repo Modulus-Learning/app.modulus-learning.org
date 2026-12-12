@@ -100,6 +100,16 @@ describe('the session snapshots', () => {
     })
   })
 
+  test.each(['password', 'google', 'github', 'registration'])(
+    'learner: a valid %s session reaches the browser as origin other',
+    async (origin) => {
+      mocks.userState.mockResolvedValue({ ...valid, session: { ...session, origin } })
+      const snapshot = await getUserSessionFn()
+      expect(snapshot.session).toEqual({ ...session, origin: 'other' })
+      expect(JSON.stringify(snapshot)).not.toContain(origin)
+    }
+  )
+
   test('carry the hint, and framed from Sec-Fetch-Dest: iframe', async () => {
     mocks.userState.mockResolvedValue({ status: 'anonymous', hint: { origin: 'lti' } })
     mocks.requestHeaders = { 'sec-fetch-dest': 'iframe' }
@@ -138,6 +148,22 @@ describe('server routes', () => {
     expect(response.status).toBe(503)
     expect(response.headers.get('Cache-Control')).toContain('no-store')
     expect(await response.text()).toBe('')
+  })
+
+  test.each(['password', 'google', 'github', 'registration'])(
+    'the legacy session endpoint never shows a raw %s origin',
+    async (origin) => {
+      mocks.userState.mockResolvedValue({ ...valid, session: { ...session, origin } })
+      const response = await sessionEndpoint.GET()
+      const body = await response.json()
+      expect(body.origin).toBe('other')
+      expect(JSON.stringify(body)).not.toContain(origin)
+    }
+  )
+
+  test('the legacy session endpoint keeps an lti origin', async () => {
+    mocks.userState.mockResolvedValue({ ...valid, session: { ...session, origin: 'lti' } })
+    expect((await (await sessionEndpoint.GET()).json()).origin).toBe('lti')
   })
 
   test('the legacy session endpoint still answers null for no session', async () => {

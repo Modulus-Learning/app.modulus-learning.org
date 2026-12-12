@@ -1,4 +1,4 @@
-import { type SessionHint, type SessionState, toSessionHint } from './state'
+import { type SessionHint, type SessionState, toRefusalHint } from './state'
 import type { CookieWrite } from './cookies'
 import type { Principal } from './principal'
 
@@ -46,6 +46,9 @@ export interface RenewalDeps<TSession> {
 /** Core's code for a refresh token that is invalid, or whose account is missing or disabled. */
 const TERMINAL_CODES = new Set(['ERR_UNAUTHORIZED'])
 
+const withHint = (hint: SessionHint | undefined): RenewalOutcome =>
+  hint == null ? { status: 'terminal' } : { status: 'terminal', hint }
+
 export const renewSession = async <TSession>(
   deps: RenewalDeps<TSession>
 ): Promise<RenewalOutcome> => {
@@ -56,7 +59,7 @@ export const renewSession = async <TSession>(
   // Checked before the rule below, which would otherwise make an outage a sign-out.
   if (state.status === 'unavailable') return { status: 'transient' }
   if (state.status === 'anonymous') {
-    return state.hint == null ? { status: 'terminal' } : { status: 'terminal', hint: state.hint }
+    return withHint(state.hint)
   }
   if (deps.refreshToken == null) return { status: 'terminal' }
 
@@ -69,7 +72,7 @@ export const renewSession = async <TSession>(
 
   if (!result.ok) {
     return TERMINAL_CODES.has(result.error.code)
-      ? { status: 'terminal', hint: toSessionHint(result.error.details) }
+      ? withHint(toRefusalHint(result.error.details))
       : { status: 'transient' }
   }
 

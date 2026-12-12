@@ -46,6 +46,39 @@ export const toSessionHint = (details: unknown): SessionHint => {
   }
 }
 
+/**
+ * The hint for a refresh core refused, from the refusal's public details.
+ * Unlike an ended session's hint, a refusal that names no origin and no
+ * replay (a refresh token that failed verification) carries no hint: the
+ * origin is unknown, and recovery must not guess `other` (spec: Rotation,
+ * steps 1–2). An admin replay names no origin and is
+ * `{ origin: 'other', cause: 'replay' }` (plan Decision 7).
+ */
+export const toRefusalHint = (details: unknown): SessionHint | undefined => {
+  const fields = (details ?? {}) as { origin?: unknown; cause?: unknown }
+  if (fields.origin == null && fields.cause !== 'replay') return undefined
+  return toSessionHint(fields)
+}
+
+/**
+ * A session as the browser may see it: a learner session's signed origin is
+ * projected to `lti` or `other`, as every browser-facing hint is (spec:
+ * Session States). The raw origin stays in the HttpOnly token, for the server.
+ */
+export type BrowserSession<TSession> = TSession extends { origin: unknown }
+  ? Omit<TSession, 'origin'> & { origin: 'lti' | 'other' }
+  : TSession
+
+export const toBrowserSession = <TSession>(session: TSession): BrowserSession<TSession> => {
+  if (session == null || typeof session !== 'object' || !('origin' in session)) {
+    return session as BrowserSession<TSession>
+  }
+  return {
+    ...session,
+    origin: (session as { origin: unknown }).origin === 'lti' ? 'lti' : 'other',
+  } as BrowserSession<TSession>
+}
+
 export const classifySession = <TSession>(
   check: AccessCheck<TSession> | null,
   hasRefreshCookie: boolean

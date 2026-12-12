@@ -92,7 +92,7 @@ describe('renewSession', () => {
   test('a refused refresh is terminal and writes or deletes no cookie', async () => {
     const { deps: d, refresh, writeCookie } = deps({})
     refresh.mockResolvedValue({ ok: false, error: { code: 'ERR_UNAUTHORIZED' } })
-    expect(await renewSession(d)).toEqual({ status: 'terminal', hint: { origin: 'other' } })
+    expect(await renewSession(d)).toEqual({ status: 'terminal' })
     expect(writeCookie).not.toHaveBeenCalled()
   })
 
@@ -120,11 +120,23 @@ describe('renewSession', () => {
       { origin: 'lti', cause: 'replay' },
     ],
     ['an admin replay (no origin)', { cause: 'replay' }, { origin: 'other', cause: 'replay' }],
-    ['a refusal without details', undefined, { origin: 'other' }],
   ])('%s gives the collapsed hint', async (_label, details, hint) => {
     const { deps: d, refresh } = deps({})
     refresh.mockResolvedValue({ ok: false, error: { code: 'ERR_UNAUTHORIZED', details } })
     expect(await renewSession(d)).toEqual({ status: 'terminal', hint })
+  })
+
+  // Spec, Rotation steps 1–2: a refresh token that fails verification names no
+  // origin. Recovery must not read that as `other`.
+  test.each([
+    ['a learner refusal without details (unverified refresh token)', undefined],
+    ['a refusal with empty details', {}],
+    ['an admin refusal that is not a replay', {}],
+    ['details naming an unknown cause', { cause: 'something-else' }],
+  ])('%s is terminal with no hint', async (_label, details) => {
+    const { deps: d, refresh } = deps({})
+    refresh.mockResolvedValue({ ok: false, error: { code: 'ERR_UNAUTHORIZED', details } })
+    expect(await renewSession(d)).toEqual({ status: 'terminal' })
   })
 
   test.each([

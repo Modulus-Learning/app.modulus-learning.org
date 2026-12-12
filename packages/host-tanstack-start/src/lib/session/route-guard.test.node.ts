@@ -130,6 +130,25 @@ describe('sessionSnapshot', () => {
     expect(sessionSnapshot({ status: 'anonymous' }, false)).toEqual(snap({}))
     expect(sessionSnapshot({ status: 'unavailable' }, false)).toEqual(snap({ unavailable: true }))
   })
+
+  test("projects a learner session's raw origin to lti or other", () => {
+    const learner = (origin: string) => ({
+      status: 'valid' as const,
+      session: { user: { id: 'u1' }, origin },
+      expiresAtMs: 1,
+      sessionVersion: 1,
+    })
+    for (const origin of ['password', 'google', 'github', 'registration']) {
+      expect(sessionSnapshot(learner(origin), false).session).toEqual({
+        user: { id: 'u1' },
+        origin: 'other',
+      })
+    }
+    expect(sessionSnapshot(learner('lti'), true).session).toEqual({
+      user: { id: 'u1' },
+      origin: 'lti',
+    })
+  })
 })
 
 describe('requireAvailable', () => {

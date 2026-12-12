@@ -1,7 +1,12 @@
 import { SESSION_UNAVAILABLE_MESSAGE, SessionUnavailableError } from '@/lib/session/replay'
+import {
+  type BrowserSession,
+  type SessionHint,
+  type SessionState,
+  toBrowserSession,
+} from '@/lib/session/state'
 import type { SessionDomain } from '@/lib/session/principal'
 import type { RenewalOutcome } from '@/lib/session/renewal'
-import type { SessionHint, SessionState } from '@/lib/session/state'
 
 /**
  * The session decision behind the protected layouts' `beforeLoad` (learner
@@ -55,10 +60,11 @@ export const isSessionUnavailable = (error: unknown): boolean =>
  * A layout's session snapshot (`getUserSessionFn` / `getAdminSessionFn`).
  * `framed` is `Sec-Fetch-Dest: iframe` on the request that read it (plan
  * Decision 10): the navigation request during a server render, but the
- * server function's own fetch (`empty`) during client navigation.
+ * server function's own fetch (`empty`) during client navigation. The
+ * session is the browser's projection (`BrowserSession`): no raw origin.
  */
 export interface SessionSnapshot<TSession> {
-  session: TSession | null
+  session: BrowserSession<TSession> | null
   renewable: boolean
   /** The session couldn't be checked: show a retry, never signed-out identity. */
   unavailable: boolean
@@ -71,7 +77,7 @@ export const sessionSnapshot = <TSession>(
   state: SessionState<TSession>,
   framed: boolean
 ): SessionSnapshot<TSession> => ({
-  session: state.status === 'valid' ? state.session : null,
+  session: state.status === 'valid' ? toBrowserSession(state.session) : null,
   renewable: state.status === 'renewable',
   unavailable: state.status === 'unavailable',
   ...(state.status === 'anonymous' && state.hint != null ? { hint: state.hint } : {}),
@@ -101,7 +107,7 @@ export const resolveGuardedSession = async <TSession>(args: {
   load: () => Promise<SessionSnapshot<TSession>>
   renew: () => Promise<RenewalOutcome>
   isServer: boolean
-}): Promise<GuardDecision<TSession>> => {
+}): Promise<GuardDecision<BrowserSession<TSession>>> => {
   let snapshot = await args.load()
   if (snapshot.unavailable) throw new SessionRenewalUnavailable(args.domain)
   if (snapshot.session == null && snapshot.renewable) {
