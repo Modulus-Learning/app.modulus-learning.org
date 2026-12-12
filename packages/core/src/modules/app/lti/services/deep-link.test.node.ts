@@ -235,7 +235,7 @@ const handle = async (
   const fixture = createService(options)
   const { service, userId, activityCodeId, signed } = fixture
 
-  const result = await service.handleDeepLink(new UserAuth(userId, []), {
+  const result = await service.handleDeepLink(new UserAuth(userId, [], 1), {
     launch_id: 'launch-1',
     activity_code_id: activityCodeId,
     activity_url: activityUrl,
@@ -264,7 +264,7 @@ const handleExpectingFailure = async (
   const { service, userId, activityCodeId } = fixture
 
   const error = await service
-    .handleDeepLink(new UserAuth(userId, []), {
+    .handleDeepLink(new UserAuth(userId, [], 1), {
       launch_id: 'launch-1',
       activity_code_id: activityCodeId,
       activity_url: activityUrl,
@@ -484,7 +484,7 @@ describe('LtiDeepLinkingService canonical content item', () => {
     const items: DeepLinkingContentItem[] = []
 
     for (const spelling of EQUIVALENT_SPELLINGS) {
-      await fixture.service.handleDeepLink(new UserAuth(fixture.userId, []), {
+      await fixture.service.handleDeepLink(new UserAuth(fixture.userId, [], 1), {
         launch_id: 'launch-1',
         activity_code_id: fixture.activityCodeId,
         activity_url: spelling,
@@ -541,7 +541,7 @@ describe('LtiDeepLinkingService canonical content item', () => {
     const other = 'https://content.test/other-activity'
     const fixture = createService({ known: [ACTIVITY_URL, other] })
     for (const activity_url of [ACTIVITY_URL, other]) {
-      await fixture.service.handleDeepLink(new UserAuth(fixture.userId, []), {
+      await fixture.service.handleDeepLink(new UserAuth(fixture.userId, [], 1), {
         launch_id: 'launch-1',
         activity_code_id: fixture.activityCodeId,
         activity_url,
@@ -1014,7 +1014,7 @@ describe('LtiCommands.handleDeepLink through the real service', () => {
     const result = await commands.handleDeepLink(
       {
         requestId: 'request-1',
-        userAuth: new UserAuth(fixture.userId, ['activity_codes:update_own']),
+        userAuth: new UserAuth(fixture.userId, ['activity_codes:update_own'], 1),
       },
       { launch_id: 'launch-1', activity_code_id: fixture.activityCodeId, activity_url: activityUrl }
     )

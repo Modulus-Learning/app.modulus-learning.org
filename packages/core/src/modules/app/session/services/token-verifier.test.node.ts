@@ -42,6 +42,7 @@ const payloads = {
     activity_id: uuidv7(),
     scope_id: uuidv7(),
     renew_after: 0,
+    sv: 1,
   },
 } as const
 

@@ -261,7 +261,7 @@ describe('each caller ends every live session with its change', () => {
     const { account, sessions } = await learnerWithSessions()
     const { vid } = await learnerRow(account.id)
 
-    await accountService().changePassword(new UserAuth(account.id, []), {
+    await accountService().changePassword(new UserAuth(account.id, [], 1), {
       id: account.id,
       vid,
       old_password: PASSWORD,
@@ -276,7 +276,7 @@ describe('each caller ends every live session with its change', () => {
     const { account, sessions } = await learnerWithSessions({ password: null })
     const { vid } = await learnerRow(account.id)
 
-    await accountService().setPassword(new UserAuth(account.id, []), {
+    await accountService().setPassword(new UserAuth(account.id, [], 1), {
       id: account.id,
       vid,
       password: NEW_PASSWORD,
@@ -372,12 +372,15 @@ describe('a failure after the account change rolls back both', () => {
     const { vid } = await learnerRow(account.id)
 
     await assert.rejects(
-      accountService(failingAfter(kit.user.revoker)).changePassword(new UserAuth(account.id, []), {
-        id: account.id,
-        vid,
-        old_password: PASSWORD,
-        new_password: NEW_PASSWORD,
-      }),
+      accountService(failingAfter(kit.user.revoker)).changePassword(
+        new UserAuth(account.id, [], 1),
+        {
+          id: account.id,
+          vid,
+          old_password: PASSWORD,
+          new_password: NEW_PASSWORD,
+        }
+      ),
       forcedFailure
     )
 
@@ -390,7 +393,7 @@ describe('a failure after the account change rolls back both', () => {
     const { vid } = await learnerRow(account.id)
 
     await assert.rejects(
-      accountService(failingAfter(kit.user.revoker)).setPassword(new UserAuth(account.id, []), {
+      accountService(failingAfter(kit.user.revoker)).setPassword(new UserAuth(account.id, [], 1), {
         id: account.id,
         vid,
         password: NEW_PASSWORD,
@@ -598,7 +601,7 @@ describe('changes that end nothing', () => {
   it('Google unlink leaves sessions alone', async () => {
     const { account } = await learnerWithSessions({ google_id: 'google-1' })
 
-    await new GoogleSignInService(oauthDeps()).unlinkAccount(new UserAuth(account.id, []))
+    await new GoogleSignInService(oauthDeps()).unlinkAccount(new UserAuth(account.id, [], 1))
 
     assert.equal((await learnerRow(account.id)).google_id, null)
     await assertUntouched('user', account.id, account.session_version)
@@ -607,7 +610,7 @@ describe('changes that end nothing', () => {
   it('GitHub unlink leaves sessions alone', async () => {
     const { account } = await learnerWithSessions({ github_id: 4242 })
 
-    await new GithubSignInService(oauthDeps()).unlinkAccount(new UserAuth(account.id, []))
+    await new GithubSignInService(oauthDeps()).unlinkAccount(new UserAuth(account.id, [], 1))
 
     assert.equal((await learnerRow(account.id)).github_id, null)
     await assertUntouched('user', account.id, account.session_version)

@@ -21,6 +21,7 @@ describe('toAgentRequestContext', () => {
       activity_id: 'activity-id',
       scope_id: scopeId,
       renew_after: 123,
+      sv: 7,
     },
   }
 
@@ -30,6 +31,7 @@ describe('toAgentRequestContext', () => {
     expect(verifyAccessToken).toHaveBeenCalledWith('signed-token')
     expect(context?.requestId).toBe('request-id')
     expect(context?.agentAuth.scope_id).toBe(scopeId)
+    expect(context?.agentAuth.sv).toBe(7)
   })
 
   test.each([null, 'signed-token', 'Basic abc', 'Bearer a b'])(
@@ -48,13 +50,15 @@ describe('toAgentRequestContext', () => {
 })
 
 describe('user and admin request contexts', () => {
-  test('carry the session id and abilities', () => {
+  test('carry the session id and abilities, and the learner session version', () => {
     const user = toUserRequestContext(
       { user: { id: 'u1' }, abilities: ['everyone'] } as never,
+      4,
       'r1'
     )
     expect(user.requestId).toBe('r1')
     expect(user.userAuth.id).toBe('u1')
+    expect(user.userAuth.sessionVersion).toBe(4)
 
     const admin = toAdminRequestContext(
       { user: { id: 'a1' }, abilities: ['access_admin'] } as never,

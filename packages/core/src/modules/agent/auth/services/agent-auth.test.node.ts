@@ -155,7 +155,7 @@ describe('AgentAuthService scope binding', () => {
     })
 
     await assert.rejects(
-      service.createAuthCode(new UserAuth(user.id, []), {
+      service.createAuthCode(new UserAuth(user.id, [], 1), {
         client_id: activity.url,
         redirect_uri: activity.url,
         code_challenge: 'challenge',
@@ -173,7 +173,7 @@ describe('AgentAuthService scope binding', () => {
   it('stores any existing selected scope on the single-use code', async () => {
     const { service, inserted, createdActivityUrls, user, activity, scope } = makeService()
 
-    await service.createAuthCode(new UserAuth(user.id, []), {
+    await service.createAuthCode(new UserAuth(user.id, [], 1), {
       client_id: activity.url,
       redirect_uri: activity.url,
       code_challenge: 'challenge',
@@ -185,20 +185,20 @@ describe('AgentAuthService scope binding', () => {
     assert.deepEqual(createdActivityUrls, [])
   })
 
-  // Interim: until the host verifies sessions (revocable sessions Phase 7),
-  // the code carries the account's current session version.
-  it("stores the account's session version on the code", async () => {
+  // The code carries the verified session's version (from `checkAccess`,
+  // through `UserAuth`), not a fresh read of the account.
+  it("stores the verified session's version on the code, not the account's", async () => {
     const { service, inserted, user, activity, scope } = makeService()
     user.session_version = 4
 
-    await service.createAuthCode(new UserAuth(user.id, []), {
+    await service.createAuthCode(new UserAuth(user.id, [], 3), {
       client_id: activity.url,
       redirect_uri: activity.url,
       code_challenge: 'challenge',
       scope_id: scope.id,
     })
 
-    assert.equal(inserted[0]?.session_version, 4)
+    assert.equal(inserted[0]?.session_version, 3)
   })
 
   it('creates an unknown activity before issuing an authorization code', async () => {
@@ -206,7 +206,7 @@ describe('AgentAuthService scope binding', () => {
       activityExists: false,
     })
 
-    await service.createAuthCode(new UserAuth(user.id, []), {
+    await service.createAuthCode(new UserAuth(user.id, [], 1), {
       client_id: activity.url,
       redirect_uri: activity.url,
       code_challenge: 'challenge',
@@ -280,6 +280,8 @@ describe('AgentAuthService scope binding', () => {
     const result = await service.claimAuthCode(request)
 
     assert.equal(issued?.scope_id, records.scope.id)
+    // The token carries the code's session version.
+    assert.equal(issued?.sv, claimedCode.session_version)
     assert.equal(result.scope_id, records.scope.id)
     assert.equal(result.scope_name, 'Autumn 2026')
     assert.equal(result.access_token, 'signed-agent-token')
@@ -299,9 +301,10 @@ describe('AgentAuthService scope binding', () => {
       config: { jwt: { agent: { renewAfterSeconds: 60 } } } as Config,
     })
 
-    await issuer.createAccessToken({ user, activity, scope_id: scope.id })
+    await issuer.createAccessToken({ user, activity, scope_id: scope.id, sv: 5 })
 
     assert.equal(signedPayload?.scope_id, scope.id)
+    assert.equal(signedPayload?.sv, 5)
     assert.equal('scope_name' in (signedPayload ?? {}), false)
     assert.equal(accessTokenPayloadSchema.safeParse(signedPayload).success, true)
   })
@@ -330,7 +333,7 @@ describe('AgentAuthService activity url allowlist', () => {
     const redirect_uri = 'https://elsewhere.test/activity'
 
     await assert.rejects(
-      service.createAuthCode(new UserAuth(user.id, []), {
+      service.createAuthCode(new UserAuth(user.id, [], 1), {
         client_id: redirect_uri,
         redirect_uri,
         code_challenge: 'challenge',
@@ -357,7 +360,7 @@ describe('AgentAuthService activity url allowlist', () => {
       allowedOrigins: [],
     })
 
-    await service.createAuthCode(new UserAuth(user.id, []), {
+    await service.createAuthCode(new UserAuth(user.id, [], 1), {
       client_id: activity.url,
       redirect_uri: activity.url,
       code_challenge: 'challenge',
@@ -379,7 +382,7 @@ describe('AgentAuthService activity url allowlist', () => {
     const redirect_uri = `https://content.test/${'a'.repeat(256)}`
 
     await assert.rejects(
-      service.createAuthCode(new UserAuth(user.id, []), {
+      service.createAuthCode(new UserAuth(user.id, [], 1), {
         client_id: redirect_uri,
         redirect_uri,
         code_challenge: 'challenge',
@@ -466,7 +469,7 @@ describe('AgentAuthService activity url allowlist', () => {
     })
 
     await assert.rejects(
-      service.createAuthCode(new UserAuth(user.id, []), {
+      service.createAuthCode(new UserAuth(user.id, [], 1), {
         client_id: 'https://elsewhere.test/activity',
         redirect_uri: 'https://elsewhere.test/activity',
         code_challenge: 'challenge',
@@ -603,7 +606,7 @@ const makeBindingHarness = ({
 
   /** Runs `createAuthCode` with both protocol values set to `value`. */
   const authorize = async (value: string) => {
-    const { code } = await service.createAuthCode(new UserAuth(user.id, []), {
+    const { code } = await service.createAuthCode(new UserAuth(user.id, [], 1), {
       client_id: value,
       redirect_uri: value,
       code_challenge: codeChallenge,
@@ -638,6 +641,32 @@ const rejectsUnauthorized = (message: string) => (error: CoreError) => {
   assert.equal(error.message, message)
   return true
 }
+
+describe('AgentAuthService session version at exchange', () => {
+  const URL = 'https://content.test/activity'
+
+  it('refuses a code authorized before an account-wide revocation, issuing no token', async () => {
+    const harness = makeBindingHarness()
+    const code = await harness.authorize(URL)
+    harness.user.session_version += 1
+
+    await assert.rejects(
+      harness.exchange(code, { client_id: URL, redirect_uri: URL }),
+      rejectsUnauthorized('Session version changed')
+    )
+    assert.equal(harness.getIssued(), undefined)
+  })
+
+  it("exchanges an unrevoked code, and the token carries the code's version", async () => {
+    const harness = makeBindingHarness()
+    const code = await harness.authorize(URL)
+
+    await harness.exchange(code, { client_id: URL, redirect_uri: URL })
+
+    assert.equal(harness.codes.size, 0)
+    assert.equal(harness.getIssued()?.sv, 1)
+  })
+})
 
 describe('AgentAuthService oauth binding and canonical activity lookup', () => {
   const CANONICAL = 'https://content.test/activity'

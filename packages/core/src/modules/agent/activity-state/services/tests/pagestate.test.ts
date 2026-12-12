@@ -25,8 +25,8 @@ describe('ActivityPageStateService scope partitioning', () => {
   it('returns and updates only the token-scoped snapshot', async () => {
     const s = await seedScenario(h.db)
     const scopeB = await seedScope(h.db, s.platformId)
-    const authA = new AgentAuth(s.userId, s.activityId, DEFAULT_SCOPE_ID, 0)
-    const authB = new AgentAuth(s.userId, s.activityId, scopeB, 0)
+    const authA = new AgentAuth(s.userId, s.activityId, DEFAULT_SCOPE_ID, 0, 1)
+    const authB = new AgentAuth(s.userId, s.activityId, scopeB, 0, 1)
 
     await h.services.activityPageState.setPageState(authA, {
       page_state: { attempt: 'default' },

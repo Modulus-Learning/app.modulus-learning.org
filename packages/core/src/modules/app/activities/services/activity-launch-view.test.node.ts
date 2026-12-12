@@ -74,7 +74,7 @@ describe('ActivityLaunchViewService', () => {
       scopeName: 'Autumn 2026',
     })
 
-    const result = await service.getActivityLaunchView(new UserAuth(userId, []), {
+    const result = await service.getActivityLaunchView(new UserAuth(userId, [], 1), {
       activity_id: activityId,
       scope_id: scopeId,
     })
@@ -92,7 +92,7 @@ describe('ActivityLaunchViewService', () => {
   it('returns the canonical metadata-free default scope', async () => {
     const { service, userId, activityId } = createService({ scopeName: null })
 
-    const result = await service.getActivityLaunchView(new UserAuth(userId, []), {
+    const result = await service.getActivityLaunchView(new UserAuth(userId, [], 1), {
       activity_id: activityId,
       scope_id: DEFAULT_SCOPE_ID,
     })
@@ -105,7 +105,7 @@ describe('ActivityLaunchViewService', () => {
     const { service, userId, activityId } = createService({ user: 'missing' })
 
     await assert.rejects(
-      service.getActivityLaunchView(new UserAuth(userId, []), {
+      service.getActivityLaunchView(new UserAuth(userId, [], 1), {
         activity_id: activityId,
         scope_id: uuidv7(),
       }),
@@ -120,7 +120,7 @@ describe('ActivityLaunchViewService', () => {
     const { service, userId, activityId } = createService({ activity: 'missing' })
 
     await assert.rejects(
-      service.getActivityLaunchView(new UserAuth(userId, []), {
+      service.getActivityLaunchView(new UserAuth(userId, [], 1), {
         activity_id: activityId,
         scope_id: uuidv7(),
       }),
@@ -135,7 +135,7 @@ describe('ActivityLaunchViewService', () => {
     const { service, userId, activityId } = createService({ scope: 'missing' })
 
     await assert.rejects(
-      service.getActivityLaunchView(new UserAuth(userId, []), {
+      service.getActivityLaunchView(new UserAuth(userId, [], 1), {
         activity_id: activityId,
         scope_id: uuidv7(),
       }),
@@ -159,7 +159,7 @@ describe('ActivityLaunchViewService', () => {
       scopeName: 'Autumn 2026',
     })
 
-    const result = await service.getActivityLaunchView(new UserAuth(userId, []), {
+    const result = await service.getActivityLaunchView(new UserAuth(userId, [], 1), {
       activity_id: activityId,
       scope_id: scopeId,
     })

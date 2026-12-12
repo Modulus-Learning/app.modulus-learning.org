@@ -40,7 +40,11 @@ vi.mock('@/lib/session/context', () => ({
 }))
 vi.mock('@/lib/core/instance', () => ({
   getCoreCommands: mocks.getCoreCommands,
-  toUserRequestContext: (session: unknown, requestId: string) => ({ session, requestId }),
+  toUserRequestContext: (session: unknown, sessionVersion: number, requestId: string) => ({
+    session,
+    sessionVersion,
+    requestId,
+  }),
   toAdminRequestContext: (session: unknown, requestId: string) => ({ session, requestId }),
 }))
 vi.mock('@/lib/server-logger', () => ({
@@ -77,7 +81,7 @@ describe('the request-context getters', () => {
     mocks.userState.mockResolvedValue({ status: 'anonymous', hint: { origin: 'lti' } })
     expect(await getCoreUserRequestContext()).toBeUndefined()
     mocks.userState.mockResolvedValue(valid)
-    expect(await getCoreUserRequestContext()).toMatchObject({ session })
+    expect(await getCoreUserRequestContext()).toMatchObject({ session, sessionVersion: 1 })
   })
 })
 

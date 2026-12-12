@@ -26,7 +26,7 @@ import type { ActivityCodeRecord, ActivityMutations, ActivityQueries } from '../
 const logger = createCoreLogger({ pinoLogger: pino({ level: 'silent' }) })
 
 const USER_ID = uuidv7()
-const userAuth = new UserAuth(USER_ID, [])
+const userAuth = new UserAuth(USER_ID, [], 1)
 
 const activityRecord = (url: string): ActivityRecord => ({
   id: uuidv7(),

@@ -42,7 +42,11 @@ export const enforceSession = async (
       decision.action === 'unauthorized' ? decision.hint : undefined
     )
   }
-  return { session: decision.session, principal: decision.principal }
+  return {
+    session: decision.session,
+    sessionVersion: decision.sessionVersion,
+    principal: decision.principal,
+  }
 }
 
 /** Removes any boundary signal a handler tried to set (on the response or a thrown Response). */
@@ -51,8 +55,10 @@ export const stripBoundarySignal = (thrown?: unknown): void => {
   removeResponseHeader(BOUNDARY_HEADER)
 }
 
-export const userCoreContext = (session: Parameters<typeof toUserRequestContext>[0]) =>
-  toUserRequestContext(session, currentRequestId())
+export const userCoreContext = (
+  session: Parameters<typeof toUserRequestContext>[0],
+  sessionVersion: number
+) => toUserRequestContext(session, sessionVersion, currentRequestId())
 
 export const adminCoreContext = (session: Parameters<typeof toAdminRequestContext>[0]) =>
   toAdminRequestContext(session, currentRequestId())

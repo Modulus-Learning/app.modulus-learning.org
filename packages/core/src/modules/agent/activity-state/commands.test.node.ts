@@ -60,7 +60,7 @@ const makeCommands = () => {
 
   const ctx = {
     requestId: 'request-1',
-    agentAuth: new AgentAuth(uuidv7(), uuidv7(), uuidv7(), 0),
+    agentAuth: new AgentAuth(uuidv7(), uuidv7(), uuidv7(), 0, 1),
   }
 
   return { commands, ctx, calls, handlerInputs, logLines }

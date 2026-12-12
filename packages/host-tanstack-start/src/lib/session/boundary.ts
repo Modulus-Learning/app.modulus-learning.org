@@ -30,7 +30,7 @@ export const SESSION_HINT_HEADER = 'x-modulus-session-hint'
 export type BoundarySignal = 'renew' | 'changed' | 'unauthorized' | 'unavailable'
 
 export type BoundaryDecision<TSession> =
-  | { action: 'continue'; session: TSession; principal: Principal }
+  | { action: 'continue'; session: TSession; sessionVersion: number; principal: Principal }
   | { action: 'renew' }
   | { action: 'changed' }
   | { action: 'unauthorized'; hint?: SessionHint }
@@ -55,7 +55,12 @@ export const boundaryDecision = <TSession>(args: {
   if (args.requiresExpected && !samePrincipal(principal, args.expected)) {
     return { action: 'changed' }
   }
-  return { action: 'continue', session: state.session, principal }
+  return {
+    action: 'continue',
+    session: state.session,
+    sessionVersion: state.sessionVersion,
+    principal,
+  }
 }
 
 const RESPONSES: Record<BoundarySignal, { status: number; body: string }> = {

@@ -119,7 +119,7 @@ describe('StartActivityService', () => {
       }
     )
 
-    const result = await service.startActivity(new UserAuth(userId, []), {
+    const result = await service.startActivity(new UserAuth(userId, [], 1), {
       activity_code: 'course-code',
       activity_url: activityUrl,
       scope_id: scopeId,
@@ -140,7 +140,7 @@ describe('StartActivityService', () => {
       scopeName: null,
     })
 
-    const result = await service.startActivity(new UserAuth(userId, []), {
+    const result = await service.startActivity(new UserAuth(userId, [], 1), {
       activity_code: 'course-code',
       activity_url: activityUrl,
       scope_id: DEFAULT_SCOPE_ID,
@@ -155,7 +155,7 @@ describe('StartActivityService', () => {
     const { service, userId, activityUrl, enrollments } = createService({})
 
     await assert.rejects(
-      service.startActivity(new UserAuth(userId, []), {
+      service.startActivity(new UserAuth(userId, [], 1), {
         activity_code: 'course-code',
         activity_url: activityUrl,
         scope_id: requestedScopeId,
@@ -178,7 +178,7 @@ describe('StartActivityService', () => {
       }
     )
 
-    const result = await service.startActivity(new UserAuth(userId, []), {
+    const result = await service.startActivity(new UserAuth(userId, [], 1), {
       activity_code: 'course-code',
       activity_url: activityUrl,
       scope_id: scopeId,
@@ -203,7 +203,7 @@ describe('StartActivityService', () => {
     })
 
     await assert.rejects(
-      service.startActivity(new UserAuth(userId, []), {
+      service.startActivity(new UserAuth(userId, [], 1), {
         activity_code: 'retired-code',
         activity_url: activityUrl,
         scope_id: scopeId,
@@ -234,7 +234,7 @@ describe('StartActivityService', () => {
           { scopeId }
         )
 
-        const result = await service.startActivity(new UserAuth(userId, []), {
+        const result = await service.startActivity(new UserAuth(userId, [], 1), {
           activity_code: 'course-code',
           activity_url: url,
           scope_id: scopeId,
@@ -272,7 +272,7 @@ describe('StartActivityService', () => {
         true
       )
 
-      const result = await service.startActivity(new UserAuth(userId, []), {
+      const result = await service.startActivity(new UserAuth(userId, [], 1), {
         activity_code: 'course-code',
         activity_url,
         scope_id: scopeId,
@@ -291,7 +291,7 @@ describe('StartActivityService', () => {
         storedActivityUrl,
       })
 
-      const result = await service.startActivity(new UserAuth(userId, []), {
+      const result = await service.startActivity(new UserAuth(userId, [], 1), {
         activity_code: 'course-code',
         activity_url: 'https://CONTENT.test:443?launch=1',
         scope_id: scopeId,
@@ -311,7 +311,7 @@ describe('StartActivityService', () => {
 
       for (const url of ['https://content.test/activity/', 'https://content.test//activity']) {
         await assert.rejects(
-          service.startActivity(new UserAuth(userId, []), {
+          service.startActivity(new UserAuth(userId, [], 1), {
             activity_code: 'course-code',
             activity_url: url,
             scope_id: scopeId,
@@ -332,7 +332,7 @@ describe('StartActivityService', () => {
       const { service, userId, enrollments, lookups } = createService({ scopeId })
 
       await assert.rejects(
-        service.startActivity(new UserAuth(userId, []), {
+        service.startActivity(new UserAuth(userId, [], 1), {
           activity_code: 'course-code',
           activity_url: 'https://content.test/other?x=1',
           scope_id: scopeId,
@@ -350,7 +350,7 @@ describe('StartActivityService', () => {
       const { service, userId, enrollments, lookups } = createService({ scopeId })
 
       await assert.rejects(
-        service.startActivity(new UserAuth(userId, []), {
+        service.startActivity(new UserAuth(userId, [], 1), {
           activity_code: 'course-code',
           activity_url: 'https://content test/activity',
           scope_id: scopeId,

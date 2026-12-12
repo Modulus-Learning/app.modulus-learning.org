@@ -84,12 +84,17 @@ export const getCoreTokenVerifiers = (logger: Logger): Promise<TokenVerifiers> =
   return tokenVerifiersPromise
 }
 
+/**
+ * The learner context for core. `sessionVersion` is the verified session's
+ * (`checkAccess`'s `valid` result), which an agent authorization code stores.
+ */
 export const toUserRequestContext = (
   session: UserSession,
+  sessionVersion: number,
   requestId: string
 ): UserRequestContext => ({
   requestId,
-  userAuth: new UserAuth(session.user.id, session.abilities),
+  userAuth: new UserAuth(session.user.id, session.abilities, sessionVersion),
 })
 
 export const toAdminRequestContext = (
@@ -121,10 +126,10 @@ export const toAgentRequestContext = async (
 
   const result = await verifiers.agent.verifyAccessToken(parts[1])
   if (result.status === 'valid') {
-    const { activity_id, scope_id, user, renew_after } = result.payload
+    const { activity_id, scope_id, user, renew_after, sv } = result.payload
     return {
       requestId,
-      agentAuth: new AgentAuth(user.id, activity_id, scope_id, renew_after),
+      agentAuth: new AgentAuth(user.id, activity_id, scope_id, renew_after, sv),
     }
   }
 }

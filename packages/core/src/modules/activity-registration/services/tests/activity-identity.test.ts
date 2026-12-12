@@ -295,7 +295,7 @@ const seedDeepLinkContext = async () => {
   })
 
   return {
-    instructorAuth: new UserAuth(instructorId, []),
+    instructorAuth: new UserAuth(instructorId, [], 1),
     activityCodeId,
     code,
     platformId: platform.id,
@@ -416,7 +416,7 @@ describe('canonical activity identity across deep linking, launch, auth, and sta
       .digest()
       .toString('base64url')
 
-    const { code: authCode } = await agentAuth.createAuthCode(new UserAuth(learnerId, []), {
+    const { code: authCode } = await agentAuth.createAuthCode(new UserAuth(learnerId, [], 1), {
       client_id: OAUTH_REDIRECT_URI,
       redirect_uri: OAUTH_REDIRECT_URI,
       code_challenge: codeChallenge,
@@ -442,7 +442,7 @@ describe('canonical activity identity across deep linking, launch, auth, and sta
 
     // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     // 4. The token-bound agent writes and reads progress and page state.
-    const tokenAuth = new AgentAuth(learnerId, activity.id, scopeId, 0)
+    const tokenAuth = new AgentAuth(learnerId, activity.id, scopeId, 0, 1)
 
     await h.services.activityProgress.setProgress(tokenAuth, {
       progress_for_current_page: 0.4,
@@ -517,7 +517,7 @@ describe('canonical activity identity across deep linking, launch, auth, and sta
     const otherScopeId = await seedScope(h.db, platformId)
     const otherLearnerId = await seedUser(h.db)
 
-    const learnerAuth = new AgentAuth(learnerId, activity.id, termScopeId, 0)
+    const learnerAuth = new AgentAuth(learnerId, activity.id, termScopeId, 0, 1)
     await h.services.activityProgress.setProgress(learnerAuth, {
       progress_for_current_page: 0.6,
       increments_for_other_pages: [],
@@ -528,7 +528,7 @@ describe('canonical activity identity across deep linking, launch, auth, and sta
 
     // Same activity, same learner, a different academic scope: no shared state.
     const otherScopeRead = await h.services.activityProgress.getProgress(
-      new AgentAuth(learnerId, activity.id, otherScopeId, 0),
+      new AgentAuth(learnerId, activity.id, otherScopeId, 0, 1),
       { urls: [BROWSER_LOCATION] }
     )
     assert.equal(otherScopeRead.progress, 0)
@@ -536,14 +536,14 @@ describe('canonical activity identity across deep linking, launch, auth, and sta
     assert.deepEqual(
       (
         await h.services.activityPageState.getPageState(
-          new AgentAuth(learnerId, activity.id, otherScopeId, 0)
+          new AgentAuth(learnerId, activity.id, otherScopeId, 0, 1)
         )
       ).page_state,
       {}
     )
 
     // Same activity and scope, a different learner: likewise independent.
-    const otherLearnerAuth = new AgentAuth(otherLearnerId, activity.id, termScopeId, 0)
+    const otherLearnerAuth = new AgentAuth(otherLearnerId, activity.id, termScopeId, 0, 1)
     const otherLearnerRead = await h.services.activityProgress.getProgress(otherLearnerAuth, {
       urls: [LATER_BROWSER_LOCATION],
     })

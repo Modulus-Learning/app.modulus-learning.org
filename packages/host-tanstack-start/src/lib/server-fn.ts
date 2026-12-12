@@ -92,10 +92,14 @@ const sessionBoundary = <TSession>(
     })
     .server(async ({ next, context }) => {
       const server = await serverHalf()
-      const { session, principal } = await server.enforceSession(domain, context.expectedPrincipal)
+      const { session, sessionVersion, principal } = await server.enforceSession(
+        domain,
+        context.expectedPrincipal
+      )
       try {
+        // Server-only context: the session version never reaches the client.
         const result = await next({
-          context: { session: session as TSession, principal },
+          context: { session: session as TSession, sessionVersion, principal },
         })
         server.stripBoundarySignal()
         return result
@@ -111,7 +115,10 @@ const adminBoundary = sessionBoundary<AdminSession>('admin', adminSurface)
 const userContext = createMiddleware({ type: 'function' })
   .middleware([userBoundary])
   .server(async ({ next, context }) => {
-    const core: UserRequestContext = (await serverHalf()).userCoreContext(context.session)
+    const core: UserRequestContext = (await serverHalf()).userCoreContext(
+      context.session,
+      context.sessionVersion
+    )
     return next({ context: { core } })
   })
 

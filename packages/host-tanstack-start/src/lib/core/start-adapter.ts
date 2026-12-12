@@ -35,7 +35,7 @@ export const getCoreUserRequestContext = async (): Promise<UserRequestContext | 
   const state = await getUserSessionState()
   if (state.status === 'unavailable') throw new SessionUnavailableError()
   if (state.status === 'valid') {
-    return shared.toUserRequestContext(state.session, currentRequestId())
+    return shared.toUserRequestContext(state.session, state.sessionVersion, currentRequestId())
   }
 }
 
