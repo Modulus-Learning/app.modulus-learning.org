@@ -1,9 +1,12 @@
-import { createFileRoute, Outlet } from '@tanstack/react-router'
+import { createFileRoute, type ErrorComponentProps, Outlet } from '@tanstack/react-router'
 
 import { ScrollToTop } from '@infonomic/uikit/react'
 import { pageHead } from '@modulus-learning/host-tanstack-start/lib/head'
+import { requireAvailable } from '@modulus-learning/host-tanstack-start/lib/session/route-guard'
 import { SessionIdentity } from '@modulus-learning/host-tanstack-start/lib/session/session-identity'
 import { SessionRecovery } from '@modulus-learning/host-tanstack-start/lib/session/session-recovery'
+import { SessionGuardError } from '@modulus-learning/host-tanstack-start/lib/session/session-retry'
+import { SignedOutNotice } from '@modulus-learning/host-tanstack-start/lib/session/signed-out-notice'
 import { UserSessionProvider } from '@modulus-learning/host-tanstack-start/modules/app/session/provider'
 import { getUserSessionFn } from '@modulus-learning/host-tanstack-start/modules/app/session/session-state'
 import { AppBarFront } from '@modulus-learning/host-tanstack-start/ui/components/app-bar-front/index'
@@ -17,7 +20,9 @@ import { SiteFooter } from '@modulus-learning/host-tanstack-start/ui/components/
  */
 export const Route = createFileRoute('/$lng/_public')({
   staticData: { themeContext: 'public' },
-  loader: () => getUserSessionFn(),
+  // An outage shows the retry view, never signed-out identity.
+  loader: async () => requireAvailable(await getUserSessionFn()),
+  errorComponent: PublicError,
   head: ({ matches }) => pageHead({}, matches),
   component: PublicLayout,
   notFoundComponent: () => (
@@ -39,6 +44,20 @@ function PublicChrome({ children }: { children: React.ReactNode }) {
   )
 }
 
+/**
+ * The retry view, with the unconfirmed sign-out notice above it. An admin who
+ * signs out during an outage lands here; a separate learner cookie can make
+ * this layout's own lookup fail too, and the notice must not be lost with it.
+ */
+function PublicError(props: ErrorComponentProps) {
+  return (
+    <>
+      <SignedOutNotice className="mx-auto mt-4 w-full max-w-3xl" />
+      <SessionGuardError {...props} />
+    </>
+  )
+}
+
 function PublicLayout() {
   const { session, renewable } = Route.useLoaderData()
   return (
@@ -46,6 +65,8 @@ function PublicLayout() {
       <SessionIdentity domain="user" userId={session?.user.id ?? null} />
       <SessionRecovery domain="user" renewable={renewable} />
       <PublicChrome>
+        {/* An unconfirmed sign-out lands on the learner home (`/?signed_out=unconfirmed`). */}
+        <SignedOutNotice className="mx-auto mt-4 w-full max-w-3xl" />
         <Outlet />
       </PublicChrome>
     </UserSessionProvider>

@@ -38,6 +38,10 @@ export const users = pgTable(
     is_email_verified: boolean('is_email_verified').notNull().default(false),
     lti_iss: varchar('lti_iss'),
     lti_sub: varchar('lti_sub', { length: 255 }),
+    // The account's session version, `sv`. Every account-wide session
+    // revocation increments it; a session is live only while its own copy
+    // matches. Not `vid`, which counts edits for optimistic concurrency.
+    session_version: integer('session_version').notNull().default(1),
   },
   (table) => [
     index('full_name_idx').on(table.full_name),

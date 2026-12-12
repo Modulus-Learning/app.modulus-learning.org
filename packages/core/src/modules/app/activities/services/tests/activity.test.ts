@@ -35,7 +35,7 @@ const ORIGIN = 'https://content.test'
 const seedInstructor = async (): Promise<UserAuth> => {
   const id = uuidv7()
   await h.db.insert(users).values({ id, full_name: 'Test Instructor' })
-  return new UserAuth(id, [])
+  return new UserAuth(id, [], 1)
 }
 
 const seedRule = async (origin = ORIGIN): Promise<void> => {

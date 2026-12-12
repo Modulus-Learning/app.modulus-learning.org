@@ -1,11 +1,12 @@
 import { describe, expect, test, vi } from 'vitest'
 
-import { BOUNDARY_HEADER } from './boundary'
+import { BOUNDARY_HEADER, boundaryResponse } from './boundary'
 import {
   isReusableBody,
   SessionChangedError,
   SessionEndedError,
   SessionRenewedRetryError,
+  SessionUnavailableError,
   sendWithRenewal,
 } from './replay'
 import type { Principal } from './principal'
@@ -20,7 +21,7 @@ const signalled = (signal: 'renew' | 'changed', status = signal === 'renew' ? 40
 const setup = (
   responses: Array<Response | Error>,
   outcome: RenewalOutcome = { status: 'renewed', principal: A },
-  options: { reusable?: boolean; expected?: Principal | null } = {}
+  options: { reusable?: boolean; expected?: Principal | null; domain?: 'user' | 'admin' } = {}
 ) => {
   const queue = [...responses]
   const send = vi.fn(async () => {
@@ -33,6 +34,7 @@ const setup = (
   const flagChanged = vi.fn()
   const run = () =>
     sendWithRenewal({
+      domain: options.domain ?? 'user',
       send,
       renew,
       flagChanged,
@@ -129,11 +131,78 @@ describe('sendWithRenewal — replay only when the handler provably did not run'
     }
   )
 
+  test("a terminal renewal's hint reaches SessionEndedError", async () => {
+    const { run } = setup([signalled('renew')], {
+      status: 'terminal',
+      hint: { origin: 'other', cause: 'replay' },
+    })
+    const error = await run().catch((e) => e)
+    expect(error).toBeInstanceOf(SessionEndedError)
+    expect(error.hint).toEqual({ origin: 'other', cause: 'replay' })
+  })
+
   test('a non-re-sendable body surfaces a retry error instead of replaying', async () => {
     const { run, send, renew } = setup([signalled('renew')], undefined, { reusable: false })
     await expect(run()).rejects.toBeInstanceOf(SessionRenewedRetryError)
     expect(renew).toHaveBeenCalledOnce()
     expect(send).toHaveBeenCalledOnce()
+  })
+})
+
+describe('sendWithRenewal — marked unauthorized and unavailable', () => {
+  test('marked unauthorized → SessionEndedError with the hint, no renewal, no replay', async () => {
+    const { run, send, renew } = setup([boundaryResponse('unauthorized', { origin: 'lti' })])
+    const error = await run().catch((e) => e)
+    expect(error).toBeInstanceOf(SessionEndedError)
+    expect(error.outcome).toBe('terminal')
+    expect(error.hint).toEqual({ origin: 'lti' })
+    expect(send).toHaveBeenCalledOnce()
+    expect(renew).not.toHaveBeenCalled()
+  })
+
+  test('marked unauthorized without a hint → SessionEndedError without one', async () => {
+    const { run } = setup([boundaryResponse('unauthorized')])
+    const error = await run().catch((e) => e)
+    expect(error).toBeInstanceOf(SessionEndedError)
+    expect(error.hint).toBeUndefined()
+  })
+
+  test('marked unavailable → SessionUnavailableError, and it renews nothing', async () => {
+    const { run, send, renew, flagChanged } = setup([boundaryResponse('unavailable')])
+    await expect(run()).rejects.toBeInstanceOf(SessionUnavailableError)
+    expect(send).toHaveBeenCalledOnce()
+    expect(renew).not.toHaveBeenCalled()
+    expect(flagChanged).not.toHaveBeenCalled()
+  })
+
+  test('an unmarked 401 passes through untouched', async () => {
+    const { run, renew } = setup([new Response('Unauthorized', { status: 401 })])
+    expect((await run()).status).toBe(401)
+    expect(renew).not.toHaveBeenCalled()
+  })
+
+  test('replay still requires the renew signal: marked unavailable or unauthorized is never replayed', async () => {
+    for (const response of [boundaryResponse('unavailable'), boundaryResponse('unauthorized')]) {
+      const { run, send } = setup([response, new Response('ok')])
+      await run().catch(() => undefined)
+      expect(send).toHaveBeenCalledOnce()
+    }
+  })
+
+  test('a replay answered unavailable throws SessionUnavailableError', async () => {
+    const { run, send } = setup([signalled('renew'), boundaryResponse('unavailable')])
+    await expect(run()).rejects.toBeInstanceOf(SessionUnavailableError)
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  test('a replay answered unauthorized throws SessionEndedError', async () => {
+    const { run } = setup([
+      signalled('renew'),
+      boundaryResponse('unauthorized', { origin: 'other' }),
+    ])
+    const error = await run().catch((e) => e)
+    expect(error).toBeInstanceOf(SessionEndedError)
+    expect(error.hint).toEqual({ origin: 'other' })
   })
 })
 

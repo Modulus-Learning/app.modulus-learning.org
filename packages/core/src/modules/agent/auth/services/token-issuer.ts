@@ -11,10 +11,11 @@ export class AgentTokenIssuer {
     this.renewAfterSeconds = deps.config.jwt.agent.renewAfterSeconds
   }
 
-  createAccessToken({ user, activity, scope_id }: SignInResult): Promise<string> {
+  createAccessToken({ user, activity, scope_id, sv }: SignInResult): Promise<string> {
     const renew_after = Math.floor(Date.now() / 1000 + this.renewAfterSeconds)
 
     const payload: AccessTokenPayload = {
+      typ: 'agent',
       user: {
         id: user.id,
         full_name: user.full_name ?? undefined,
@@ -22,6 +23,7 @@ export class AgentTokenIssuer {
       activity_id: activity.id,
       scope_id,
       renew_after,
+      sv,
     }
 
     return this.jwtSign.sign(payload, 'agent').then((value) => value.token)

@@ -1,7 +1,7 @@
 ---
 title: "Deployment Modes"
 path: "deployment"
-summary: "How a single gradebook build is deployed in one of three runtime modes — all-in-one, frontend-only, or admin-only — via DEPLOYMENT_MODE: what each mode serves, the route surfaces and the two points where they are gated, the background-jobs switch, graceful shutdown and the deadline chain around it, the LTI launch-interstitial switch, the rule that a frontend instance may never run jobs, and how the database schema is applied and checked at release."
+summary: "How a single gradebook build is deployed in one of three runtime modes — all-in-one, frontend-only, or admin-only — via DEPLOYMENT_MODE: what each mode serves, the route surfaces and the two points where they are gated, the background-jobs switch, graceful shutdown and the deadline chain around it, the LTI launch-interstitial switch, the session lifetime and retention settings, the rule that a frontend instance may never run jobs, how the database schema is applied and checked at release, and the stopped-instance upgrade to revocable sessions."
 ---
 
 # Deployment Modes
@@ -119,6 +119,31 @@ instance that looks healthy. Outside production it stays up for diagnosis.
 operator once core is ready: `{"status":"okay","mode":"admin","jobs":true}`.
 While core is initialising the probe waits; if initialisation failed it answers
 `503` with `"status":"unavailable"`.
+
+### Sessions
+
+Five more variables, read by core's environment mapping
+(`packages/core/src/public/env.ts`), set the lifetimes and retention of learner
+and admin sessions. Each has a default, so you set one only to change it;
+`apps/gradebook/.env.example` lists them commented out. How sessions use them is
+described in
+[AUTHN-AUTHZ → Sessions & Token Refresh](./12-authn-authz.md#sessions--token-refresh).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `USER_LTI_SESSION_MAX_AGE_SECONDS` | `172800` (48 hours) | Absolute lifetime of a learner or instructor session created by an LTI launch. |
+| `USER_SESSION_MAX_AGE_SECONDS` | `2592000` (30 days) | Absolute lifetime of every other learner or instructor session. |
+| `ADMIN_SESSION_MAX_AGE_SECONDS` | `604800` (7 days) | Absolute lifetime of an admin session. |
+| `USER_SESSION_REFRESH_GRACE_SECONDS` | `30` | How long after a rotation a learner's previous refresh token may renew once more, for a response lost in transit. `0` makes learners strict, as admins always are. |
+| `SESSION_RETENTION_SECONDS` | `604800` (7 days) | How long an ended or expired session is kept before the housekeeping worker deletes it. |
+
+The lifetimes and the retention must be positive integers, and the grace window
+a non-negative integer; core refuses to start otherwise. A lifetime is measured
+from the moment the session was created and does not slide with activity. Each
+session's deadline is stored when it is created, so a changed lifetime applies
+only to sessions created afterwards. Set the same values on every
+instance: a frontend instance verifies and renews sessions, and the instance
+that runs jobs prunes them.
 
 ## Launch Interstitial
 
@@ -377,6 +402,29 @@ deploy if it fails.
 
 A frontend instance never migrates; it starts only once the admin deploy has
 brought the schema up to date.
+
+### Upgrading to Revocable Sessions
+
+The release that introduced revocable sessions (release script
+`2026-12-12-001-migrate-revocable-sessions.sql`) changes the token format and the
+tables behind it, so it cannot run beside the previous release. Upgrade with
+every instance stopped:
+
+1. Stop every instance — frontend, admin, and all-in-one.
+2. Run `modulus db upgrade`.
+3. Start the new release.
+
+On Fly, that means scaling every app to zero before the deploy whose
+`release_command` runs the upgrade, rather than relying on the rolling deploy.
+
+After the upgrade, every existing learner and admin session is refused, because
+tokens issued before it carry no session id. Everyone signs in again once, and
+learners in the LMS relaunch the activity. Agent tokens issued before the
+upgrade carry neither `typ` nor `sv`, so open activity tabs fail at their next
+request to Modulus, whether or not a renewal is due; the agent reports the
+session as expired and asks for a fresh authorization on the next page load. The
+script also deletes any outstanding agent authorization codes, which last five
+minutes, and drops the unused `agent_refresh_tokens` table.
 
 ### Adopting an Existing Database
 

@@ -2,25 +2,24 @@ import argon2 from 'argon2'
 
 import { BaseService, method } from '@/lib/base-service.js'
 import { ERR_UNAUTHORIZED } from '@/lib/errors.js'
-import { toSignInResult } from '../utils.js'
 import type { CoreLogger } from '@/lib/logger.js'
 import type { SessionMutations, SessionQueries } from '../repository/index.js'
 import type { PasswordCredentials, UserTokens } from '../schemas.js'
-import type { TokenIssuer } from './token-issuer.js'
+import type { UserSessionIssuer } from './session.js'
 
 export class PasswordSignInService extends BaseService {
-  private tokenIssuer: TokenIssuer
+  private sessionIssuer: UserSessionIssuer
   private queries: SessionQueries
   private mutations: SessionMutations
 
   constructor(deps: {
     logger: CoreLogger
-    tokenIssuer: TokenIssuer
+    sessionIssuer: UserSessionIssuer
     queries: SessionQueries
     mutations: SessionMutations
   }) {
     super(deps.logger, 'app', 'session')
-    this.tokenIssuer = deps.tokenIssuer
+    this.sessionIssuer = deps.sessionIssuer
     this.queries = deps.queries
     this.mutations = deps.mutations
   }
@@ -145,7 +144,7 @@ export class PasswordSignInService extends BaseService {
       })
     }
 
-    const updatedUser = await this.mutations.updateUser(user, {
+    await this.mutations.updateUser(user, {
       // TODO: Should we update last_login_ip as well, or any other fields?  Reset failed
       // login attempts?
       last_login: new Date(),
@@ -169,8 +168,16 @@ export class PasswordSignInService extends BaseService {
       ip_address: credentials.ip_address,
     })
 
-    const abilities = await this.queries.getUserAbilities(user.id)
-
-    return this.tokenIssuer.createTokens(toSignInResult(updatedUser, abilities))
+    // Everything observed comes from the identity read above. Issuance
+    // revalidates it under the account lock, so a sign-in that verified the
+    // password a concurrent change has just replaced is refused.
+    const { tokens } = await this.sessionIssuer.issue({
+      accountId: user.id,
+      observedVersion: user.session_version,
+      origin: 'password',
+      rememberMe: credentials.remember_me,
+      verifiedPasswordHash: user.password,
+    })
+    return tokens
   }
 }

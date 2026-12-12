@@ -8,7 +8,7 @@ import { GithubSignInService } from './github-oauth.js'
 import { GoogleSignInService } from './google-oauth.js'
 import type { Config } from '@/config.js'
 import type { SessionMutations, SessionQueries } from '../repository/index.js'
-import type { TokenIssuer } from './token-issuer.js'
+import type { UserSessionIssuer } from './session.js'
 
 // An instance started without OAuth configuration (core `oauth` is optional,
 // e.g. DEPLOYMENT_MODE=admin) must refuse OAuth sign-in with a configuration
@@ -41,7 +41,7 @@ describe('oauth sign-in without oauth configuration', () => {
   const deps = {
     logger: createCoreLogger({ pinoLogger: pino({ level: 'silent' }) }),
     config: { oauth: undefined } as unknown as Config,
-    tokenIssuer: unreachable as TokenIssuer,
+    sessionIssuer: unreachable as UserSessionIssuer,
     queries: unreachable as SessionQueries,
     mutations: unreachable as SessionMutations,
   }

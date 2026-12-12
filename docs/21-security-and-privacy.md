@@ -1,7 +1,7 @@
 ---
 title: "Security & Privacy"
 path: "security-and-privacy"
-summary: "Modulus's security and privacy posture for IT and security staff: the FERPA-aligned data-isolation boundary, what learner data is and isn't stored, the authentication and trust mechanisms across LTI, sessions, and the agent, canonical activity URL lookup before allowlist admission and the restricted diagnostics around it, and the open questions (retention windows, throttling) that need institutional policy."
+summary: "Modulus's security and privacy posture for IT and security staff: the FERPA-aligned data-isolation boundary, what learner data is and isn't stored, the authentication and trust mechanisms across LTI, revocable sessions with absolute lifetimes, and the agent, the personal data each token carries, canonical activity URL lookup before allowlist admission and the restricted diagnostics around it, and the open questions (retention windows, throttling) that need institutional policy."
 ---
 
 # Security & Privacy
@@ -86,22 +86,65 @@ following mirrors the summary doc's "Security Highlights," grounded in the code.
 
 - **Passwords** (where used) are hashed with **Argon2** (`argon2`); plaintext is
   never stored.
-- **Sessions** are RS256 JWTs ([AUTHN-AUTHZ → JWT layer](./12-authn-authz.md#the-jwt-layer)),
-  delivered to the browser in cookies whose `httpOnly`, `secure`, and `sameSite`
-  attributes are configurable per cookie (separate access/refresh cookies for
-  user and admin).
-- **Refresh is re-validated, not blind.** Token refresh re-reads the account,
-  rejects a disabled user, and re-fetches abilities — so a disabled account or
-  revoked role takes effect at the next refresh
-  ([AUTHN-AUTHZ → Sessions](./12-authn-authz.md#sessions--token-refresh)).
+- **Sessions are server-side records.** Every sign-in creates a row in
+  `user_sessions` or `admin_sessions`, and its RS256 JWTs
+  ([AUTHN-AUTHZ → JWT layer](./12-authn-authz.md#the-jwt-layer)) name that row.
+  The tokens reach the browser in cookies whose `httpOnly`, `secure`, and
+  `sameSite` attributes are configurable per cookie (separate access/refresh
+  cookies for user and admin).
+- **Access is checked against the session on every request.** An access token is
+  accepted only while its session is live, so a revoked session stops working on
+  its next request rather than when its access token expires
+  ([AUTHN-AUTHZ → Access Verification](./12-authn-authz.md#access-verification)).
+- **Refresh tokens rotate, and replay ends the session.** Each refresh moves the
+  session to a new generation. Presenting a refresh token that has already been
+  rotated ends the session; the only exception is a learner's single retry within
+  the grace window after a rotation (`USER_SESSION_REFRESH_GRACE_SECONDS`,
+  30 seconds by default), for a response lost in transit. Admins have no such
+  window. Refresh also re-reads the account and re-fetches abilities, so a role
+  change takes effect at the next refresh
+  ([AUTHN-AUTHZ → Rotation and Replay](./12-authn-authz.md#rotation-and-replay)).
+- **Revocation.** Sign-out ends the session on the server before it clears the
+  cookies. A password change, an administrator's password reset, `setPassword`,
+  disabling an account, and unlinking a learner's LTI identity end every session
+  on the account, in the same transaction as the account change. Agent tokens
+  carry the account's session version, so the same operations stop writes from
+  open activity tabs within one agent renewal interval
+  (`AGENT_JWT_RENEW_AFTER_SECONDS`, 60 seconds by default)
+  ([AUTHN-AUTHZ → Ending Sessions](./12-authn-authz.md#ending-sessions)).
+- **Absolute lifetimes.** A session ends at a fixed deadline measured from its
+  creation, however active it is: 48 hours for a session created by an LTI
+  launch, 30 days for any other learner or instructor sign-in, and 7 days for an
+  admin. Each is configurable
+  ([DEPLOYMENT → Sessions](./19-deployment.md#sessions)). The deadline bounds a
+  stolen session even when its theft is never detected.
+- **Outages are not sign-outs.** If the session store cannot be read, the user
+  is offered a retry; cookies are kept and no account state changes. The one
+  exception is an explicit sign-out, which clears the cookies anyway and tells
+  the user when it could not confirm that the server-side session ended.
 - **Bot mitigation.** Public self-service flows (self-registration, password
   sign-in) currently have **no bot mitigation** — no CAPTCHA and no failed-login
   lockout. In practice nearly all accounts are provisioned via trusted LTI
   launches rather than public self-registration, but hardening the
   public paths remains an open item (see Open Questions).
-- **Actor separation.** Learner, admin, and agent tokens are distinguished by
-  payload schema (and the admin discriminator), so a token minted for one actor
-  cannot be used as another.
+- **Actor separation.** Every token carries an explicit type (`typ`), and learner
+  and admin tokens a domain (`dom`). Each verifier requires its own values, so a
+  token minted for one actor, or for one purpose, cannot be used as another.
+
+#### Personal Data in Tokens
+
+Session events and logs carry internal ids only: the session id, the account id,
+the generation, and the reason. The session claims (`typ`, `dom`, `sid`, `gen`,
+`origin`, `sv`) are internal ids, counters, and types. The personal fields the
+tokens carry are these:
+
+| Token | Personal fields | Who holds it |
+| --- | --- | --- |
+| Learner access | `user.full_name`, the display name | The learner's own browser, in an `HttpOnly` cookie |
+| Learner refresh | none | The same |
+| Admin access | `user.email`, `user.given_name`, `user.family_name` | The admin's own browser, in an `HttpOnly` cookie |
+| Admin refresh | none | The same |
+| Agent access | `user.full_name`, the display name | The activity page. The display name and the opaque user id are what activities may receive; no email, institutional id, or gradebook data. |
 
 ### LTI platform trust (Tier 1 ↔ Tier 2)
 
@@ -270,8 +313,24 @@ flagged directly in the code:
 - **Key persistence.** The LTI tool keystore and the agent's per-platform JWKS
   caches are in-memory and reset on restart; persistence (and rotation strategy)
   is a noted `TODO` ([LTI → Keys & Trust](./13-lti.md#keys--trust)).
-- **Nonce / token housekeeping.** Used LTI nonces are marked but not yet pruned;
-  agent refresh-token rotation (`used_at`) should be confirmed end-to-end.
+- **Sign-out does not stop open activity tabs.** Signing out of Modulus ends the
+  browser's session, but an activity tab that is already authorized keeps writing
+  progress until it is reloaded or closed. Only an account-wide revocation, such
+  as a password change, stops it, within one agent renewal interval (60 seconds by
+  default). Stopping open tabs on
+  sign-out is deferred to its own design
+  ([AUTHN-AUTHZ → Honest Notes](./12-authn-authz.md#honest-notes--open-questions)).
+- **Signing out of the LMS does not reach Modulus.** LTI has no sign-out signal,
+  so a learner who signs out of Canvas keeps any Modulus session until it ends by
+  sign-out, revocation, or its 48-hour lifetime.
+- **Undetected session theft within the deadline.** Replay detection catches a
+  stolen refresh token when both the thief and the learner renew. A thief who
+  renews alone while the learner is idle, or who renews within the learner's
+  grace window (30 seconds by default) after each rotation, is not detected. The absolute
+  lifetime is what bounds those cases.
+- **Session retention.** Ended and expired sessions are kept for 7 days
+  (`SESSION_RETENTION_SECONDS`) for investigation, then pruned. The retention
+  period is yours to set.
 - **Emergency blocking is deferred.** The activity URL allowlist admits; nothing
   revokes. Withdrawing access to an activity Modulus has already accepted has a
   much larger decision surface than deleting a rule — whether an LTI launch stops

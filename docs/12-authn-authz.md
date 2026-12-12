@@ -1,7 +1,7 @@
 ---
 title: "Authentication & Authorization"
 path: "authn-authz"
-summary: "How Modulus answers 'who are you?' and 'what may you do?' for its three actor types — learners, administrators, and instrumentation agents — covering the RS256 JWT layer, per-actor sessions and token refresh, ability-based authorization, and the agent's OAuth 2.0 + PKCE flow, including the fixed branch ordering of the authorization endpoint, the syntactic `redirect_uri` gate, the canonical activity lookup that stays separate from the exactly-compared OAuth protocol values, and the sitewide allowlist check that admits an activity URL."
+summary: "How Modulus answers 'who are you?' and 'what may you do?' for its three actor types — learners, administrators, and instrumentation agents — covering the RS256 JWT layer, revocable per-actor sessions with rotation, replay detection and absolute lifetimes, the host's verification, renewal and recovery rules, ability-based authorization, and the agent's OAuth 2.0 + PKCE flow, including the fixed branch ordering of the authorization endpoint, the syntactic `redirect_uri` gate, the canonical activity lookup that stays separate from the exactly-compared OAuth protocol values, and the sitewide allowlist check that admits an activity URL."
 ---
 
 # Authentication & Authorization
@@ -28,18 +28,22 @@ The auth objects (`packages/core/src/lib/auth.ts`) are small value classes the
 host constructs per request and threads into core through the context:
 
 ```ts
-class UserAuth  { constructor(readonly id: string, readonly abilities: string[]) {} }
+class UserAuth  { constructor(readonly id: string, readonly abilities: string[],
+                              readonly sessionVersion: number) {} }
 class AdminAuth { constructor(readonly admin_id: string, readonly admin_abilities: string[]) {} }
 class AgentAuth { constructor(readonly user_id: string,
                               readonly activity_id: string,
                               readonly scope_id: string,
-                              readonly renew_after: number) {} }
+                              readonly renew_after: number,
+                              readonly sv: number) {} }
 ```
 
 `UserAuth` and `AdminAuth` carry the actor's id plus the abilities granted to
 them, and expose `assertAbilities()` / `assertAdminAbilities()` (used by the
-command wrapper). `AgentAuth` is deliberately leaner: an opaque user id, one
-activity, one scope label, and a renewal hint — no abilities and no PII (see
+command wrapper). `UserAuth` also carries the session version of the verified
+learner session, which an agent authorization code records. `AgentAuth` is
+deliberately leaner: an opaque user id, one activity, one scope label, a renewal
+hint, and the session version `sv` — no abilities and no PII (see
 [the agent flow](#the-agent-flow-oauth-20--pkce)).
 
 ## The JWT Layer
@@ -58,10 +62,16 @@ by two services in `lib/jwt/services.ts` built on [`jose`](https://github.com/pa
   ```ts
   type JWTVerificationResult =
     | { status: 'valid'; payload; expires_at_ms }
-    | { status: 'expired' }
-    | { status: 'bad_payload' }
+    | { status: 'expired'; payload }
+    | { status: 'missing' | 'bad_payload' }
     | { status: 'invalid'; error }
   ```
+
+  An `expired` result still carries the payload. `jose` checks the signature,
+  issuer and audience before the expiry, and the verifier returns the payload
+  only if it also passes the schema, so a caller that deliberately ignores the
+  expiry — ending a session, or reading a recovery hint — reads authentic
+  claims. An expired token whose payload fails the schema is `bad_payload`.
 
 Two things follow from this design:
 
@@ -69,119 +79,271 @@ Two things follow from this design:
    `jwtSign` / `jwtVerify` pair from `config.jwt` (see
    [CORE-COMPOSITION → Initialization](./10-core-composition.md#putting-it-together-initialization)).
    What distinguishes a learner token from an admin token from an agent token is
-   the **payload schema** used to verify it — each actor has its own
-   `accessTokenPayloadSchema`. The shapes are mutually exclusive (the admin
-   payload is `strictObject` and additionally carries `provider: 'admin_session'`),
-   so a token minted for one actor fails schema validation when parsed as another.
+   an explicit type claim, `typ` (`access`, `refresh` or `agent`), and for
+   learner and admin tokens a domain claim, `dom` (`user` or `admin`). Each
+   actor's payload schema requires its own literals, so a token minted for one
+   actor fails validation when parsed as another, whatever later edits do to the
+   rest of the shapes.
    LTI message signing uses a *separate* keypair (`config.lti.jwks`) — see
    [LTI](./13-lti.md).
-2. **Verification is decoupled from the full core graph.** A small standalone
-   registry (`public/tokens.ts`, exported as `@modulus-learning/core/tokens`)
-   composes just the three verifiers, so a host can validate a token without a
-   database pool or the full service graph. The gradebook's session readers use
-   it through `getCoreTokenVerifiers` (`packages/host-tanstack-start/src/lib/core/instance.ts`).
+2. **Agent verification is decoupled from the full core graph.** A small
+   standalone registry (`public/tokens.ts`, exported as
+   `@modulus-learning/core/tokens`) composes just the agent verifier, so a host
+   can validate an agent bearer token without a database pool or the full
+   service graph. The host uses it through `getCoreTokenVerifiers`
+   (`packages/host-tanstack-start/src/lib/core/instance.ts`). Learner and admin
+   sessions are checked with core's `session.checkAccess` commands, which read
+   the session row.
 
 ## Sessions & Token Refresh
 
-Learner and admin sessions follow the same access/refresh pattern; the agent
-session is different and covered [below](#the-agent-flow-oauth-20--pkce).
+A learner or admin **session** is a row in core's database that a pair of tokens
+points at. Learner sessions live in `user_sessions` and admin sessions in
+`admin_sessions`; the two tables have the same shape and are described in
+[DATA-MODEL → Sessions](./11-data-model.md#9-sessions). Every sign-in creates a
+row, every refresh is checked against it, and ending the row ends the session
+for every token that names it. The agent session is different and is covered
+[below](#the-agent-flow-oauth-20--pkce).
 
-### Learner sessions (`app/session`)
+The shared implementation lives in `packages/core/src/lib/sessions/`, and each
+domain's session module (`modules/app/session`, `modules/admin/session`) binds it
+to its own table and token shapes:
 
-A successful sign-in produces a `SignInResult` (`{ user: {id, full_name?},
-abilities, remember_me }`), which `TokenIssuer` turns into a token pair:
+| Piece | Responsibility |
+| --- | --- |
+| `SessionIssuer.issue` | Create a session and sign its first token pair. |
+| `SessionRefresher.refresh` | Rotate a refresh token, or refuse it. |
+| `SessionRevoker.endSession` / `endAllSessions` | End one session, or every session on an account. |
+| `SessionVerifier.checkAccess` | Decide whether an access token's session is still live. |
+| `decideRefresh` | The pure rotation rule that `refresh` applies under its locks. |
 
-- the **access token** payload carries `{ user: {id, full_name?}, abilities }` —
-  the abilities are baked in, so authorization checks need no database hit;
-- the **refresh token** payload carries only `{ user_id }`.
+Each domain exposes these through its commands: `signInPassword` (and, for
+learners, `signInGoogle` and `signInGithub`), `refreshTokens`, `endSession`, and
+`checkAccess`.
 
-There are four sign-in services, all landing on the same `SignInResult` shape:
+### Session Tokens
 
-- **`PasswordSignInService`** — verifies an Argon2 hash; records outcomes to
-  `user_logins`.
-- **`GoogleSignInService`** / **`GithubSignInService`** — OAuth sign-in, wired to
-  the host's `routes/oauth/{google,github}` handlers.
-- **`LtiSignInService`** — the LMS path. Given LTI `iss`/`sub`, it resolves an
-  existing user by `(iss, sub)`, else by email (adopting the LTI identity onto
-  that account), else **auto-provisions** a new `users` row — granting
-  `['everyone','instructor']` or `['everyone','learner']` by the launch role.
-  This is the auto-registration the summary doc describes; see [LTI](./13-lti.md).
+Every token names its kind and its domain, and each verifier requires its own
+values, so one kind of token is never accepted as another (RFC 8725 §3.11):
 
-`TokenRefreshService.refreshTokens` is intentionally not a blind re-issue. It
-verifies the refresh token, **re-reads the user**, rejects a missing or disabled
-account, **re-fetches current abilities**, and only then mints a fresh pair — so
-a disabled user or a revoked role takes effect at the next refresh:
+| Token | Claims, in addition to `iat`, `exp`, `aud`, `iss` |
+| --- | --- |
+| Learner access | `typ: 'access'`, `dom: 'user'`, `sid`, `origin`, `user: { id, full_name? }`, `abilities` |
+| Learner refresh | `typ: 'refresh'`, `dom: 'user'`, `sid`, `gen`, `user_id`, `origin` |
+| Admin access | `typ: 'access'`, `dom: 'admin'`, `sid`, `user`, `abilities`, `provider: 'admin_session'` |
+| Admin refresh | `typ: 'refresh'`, `dom: 'admin'`, `sid`, `gen`, `admin_user_id` |
+
+`sid` is the session id, and `gen` the refresh generation the token was issued
+at. `origin` records how a learner session started: `lti`, `password`, `google`,
+`github`, or `registration`. It is signed into learner tokens so that the host
+can tell an LTI session from any other without a database read. Abilities are
+baked into the access token, so an ability check needs no database read, and an
+ability change reaches a session at its next refresh.
+
+An access token expires at the earlier of now plus `API_JWT_ACCESS_TOKEN_EXPIRES_IN`
+and the session's absolute deadline. A refresh token expires at the earlier of
+now plus `API_JWT_REFRESH_TOKEN_EXPIRES_IN` and that deadline. The refresh cookie
+outlives the browser session only when the session was created with
+"remember me".
+
+### Issuing a Session
+
+Every sign-in path calls `SessionIssuer.issue`:
+
+| Path | `origin` | Remember me |
+| --- | --- | --- |
+| Learner password sign-in (`PasswordSignInService`) | `password` | from the form |
+| Google or GitHub sign-in | `google` / `github` | from the form |
+| Self-registration | `registration` | no |
+| LTI resource-link, deep-link and dashboard launches (`LtiSignInService`) | `lti` | no |
+| Admin password sign-in | `password` | from the form |
+
+`LtiSignInService` resolves an existing user by LTI `iss` and `sub`, else by
+email (adopting the LTI identity onto that account), else **auto-provisions** a
+new `users` row with `['everyone','instructor']` or `['everyone','learner']` by
+the launch role — see [LTI](./13-lti.md).
+
+Each account row carries a **session version**, `session_version`, which an
+account-wide revocation increments. The sign-in service passes the version it
+read when it established the account's identity. `issue` then locks the account
+row and, before it writes anything, checks again that the account exists and is
+enabled, that its version is unchanged, that the password hash is the one the
+sign-in verified, and for an LTI launch that the account is still linked to the
+launch's issuer and subject. A sign-in that verified the old password while a
+password change committed is refused with `ERR_UNAUTHORIZED`.
+
+The new row starts at generation 1 with an absolute deadline, `expires_at`, of
+48 hours for an LTI session, 30 days for any other learner session, and 7 days
+for an admin. Lifetimes are measured from creation and never slide; they are
+set by the variables in
+[DEPLOYMENT → Sessions](./19-deployment.md#sessions). The tokens are signed
+inside the transaction and returned only after it commits.
+
+An admin sign-in that presents an earlier admin refresh cookie ends that session
+with `end_reason = 'replaced'`. A learner sign-in never ends the session it
+replaces: the browser's cookies are overwritten, and the earlier session stays
+live until it expires. Agent tokens are bound to the account's session version,
+not to a session, so ending one session would not by itself stop an open
+activity tab; the choice is deliberate because a deferred design, in which a
+same-user launch continues the existing session, would change how sessions are
+replaced (see [Honest Notes](#honest-notes--open-questions)).
+
+### Rotation and Replay
+
+`refreshTokens` verifies the refresh token's signature and claims without a
+database read, then locks the account and the session and applies
+`decideRefresh`. With *t* the token's generation and *L* the session's, the
+first matching row decides:
+
+| Condition | Result | State change |
+| --- | --- | --- |
+| No session row, or it belongs to another account | refused | none |
+| Account missing or disabled | refused | none |
+| Session ended, or its version differs from the account's | refused | none |
+| The absolute deadline has passed | refused | ends, `expired` |
+| *t > L* | refused, logged as an error | ends, `replay` |
+| *t = L* | **rotate** | *L* becomes *L + 1* |
+| *t = L − 1*, a learner, within the grace window, grace unused | **grace** | grace marked used |
+| *t = L − 1* otherwise, including every admin | refused | ends, `replay` |
+| *t < L − 1* | refused | ends, `replay` |
+
+Presenting a refresh token that has already been rotated is **replay**, and ends
+the session. The one exception is a learner's retry after a lost response: within
+`USER_SESSION_REFRESH_GRACE_SECONDS` (30 by default) of a rotation, the
+predecessor token may renew once more. The grace pair carries the same
+generation as the live one, so whichever rotates first makes the other stale and
+the session never forks. Admins have no grace: a predecessor token always ends
+the session.
+
+A refusal carries public details that the host uses to choose what the user
+sees next: the token's `origin`, read from the signed payload even after it has
+expired, and `cause: 'replay'` when the refusal ended the session for replay.
+An expired refresh token is refused without a database read and changes nothing.
+A database failure is `ERR_DATABASE`, never a refusal.
+
+### Ending Sessions
+
+`endSession` ends one session. Sign-out presents the domain's refresh cookie, or
+its access cookie when there is no refresh cookie; the signature is verified and
+the expiry ignored. The result is `{ ended: true }` when a live session ended, and
+`{ ended: false }` when the token named nothing live. Both are successes.
+
+`endAllSessions` ends every session on an account. It runs inside the caller's
+transaction, after the caller has locked the account: it increments
+`session_version` and marks every live session ended with
+`end_reason = 'account_revoked'`. These operations call it:
+
+| Operation | Command |
+| --- | --- |
+| A learner changes or sets their password | `app.account.changePassword`, `app.account.setPassword` |
+| An admin changes their password | `admin.account.changePassword` |
+| An administrator sets a learner's password or disables the learner | `admin.users.updateUser` |
+| An administrator sets an admin's password or disables the admin | `admin.adminUsers.updateAdminUser` |
+| An administrator unlinks a learner's LTI identity | `admin.users.unlinkUserLtiIdentity` |
+
+Re-enabling an account does not restore ended sessions. Deleting an account
+deletes its sessions. Unlinking Google or GitHub, changing an email address, and
+editing roles or abilities end no sessions; an ability change reaches the
+session's access token at its next refresh.
+
+### Access Verification
+
+`checkAccess` answers whether an access token can still be used:
 
 ```ts
-const { status, payload } = await this.tokenVerifier.verifyRefreshToken(refreshToken)
-if (status !== 'valid') throw ERR_UNAUTHORIZED(...)
-const userRecord = await this.queries.getUser(payload.user_id)
-if (userRecord == null)        throw ERR_UNAUTHORIZED('user not found')
-if (!userRecord.is_enabled)    throw ERR_UNAUTHORIZED('user is disabled')
-const abilities = await this.queries.getUserAbilities(payload.user_id)
-// → issue new access+refresh, return { tokens, session }
+// packages/core/src/lib/sessions/verifier.ts
+export type AccessCheck<TAccess> =
+  | { status: 'valid'; payload: TAccess; expires_at_ms: number; session_version: number }
+  | ({ status: 'ended' } & OriginHint)
+  | ({ status: 'expired' } & OriginHint)
+  | { status: 'invalid' }
 ```
 
-### Admin sessions (`admin/session`)
+It checks the signature, `typ` and `dom` first. A bad token is `invalid` and an
+expired one `expired`, both without a database read. A token that passes is
+checked with one indexed read of its session row joined to the account, and is
+`valid` only while the session is **live**: not ended, before its deadline, at
+the account's current session version, and with the account present and
+enabled. A revoked session therefore stops working on its next request, not
+when its access token expires. A database failure during the read is
+`ERR_DATABASE`, which the host treats as unavailable, never as signed out.
 
-A structurally identical, separate implementation: password sign-in only, the
-refresh payload keys on `admin_user_id` (not `user_id`), and the access payload
-carries the `provider: 'admin_session'` discriminator plus the admin's
-name/email. Admin and learner sessions share no tables and no token shapes.
+Old sessions are pruned by the housekeeping worker once they have been unusable
+for longer than `SESSION_RETENTION_SECONDS` (7 days by default), which keeps
+ended sessions available for investigation.
 
 ## Host Sessions: Verification and Explicit Renewal
 
 The gradebook keeps each session in two `HttpOnly` cookies — a short-lived access
 token and a refresh token — and treats them under one rule: **handling a request
 only ever verifies; renewing is a separate, explicit call.** No page render,
-loader or server function refreshes a token as a side effect.
+loader or server function refreshes a token as a side effect. A database outage
+is never treated as a sign-out: it is reported as unavailable, it leaves cookies
+alone, and the user is offered a retry.
 
 ### Verification
 
-Every request classifies the session for each domain (learner and admin) from its
-cookies alone (`packages/host-tanstack-start/src/lib/session/state.ts`):
+When a request reads the session for a domain (learner or admin), the host's
+session reader (`lib/session/context.ts`) classifies it, at most once per
+request. With an access cookie, it calls that domain's `checkAccess`. Without
+one, it makes no call: the session is `renewable` if a refresh cookie is present
+and `anonymous` otherwise
+(`packages/host-tanstack-start/src/lib/session/state.ts`):
 
 ```ts
 // packages/host-tanstack-start/src/lib/session/state.ts
+export type SessionHint = { origin: 'lti' | 'other'; cause?: 'replay' }
+
 export type SessionState<TSession> =
-  | { status: 'valid'; session: TSession; expiresAtMs: number }
+  | { status: 'valid'; session: TSession; expiresAtMs: number; sessionVersion: number }
   | { status: 'renewable' }
-  | { status: 'anonymous' }
+  | { status: 'anonymous'; hint?: SessionHint }
+  | { status: 'unavailable' }
 ```
 
-`renewable` means the access token is missing or expired but a refresh cookie is
-present. Nothing is written in response to it.
+`renewable` means the access token is missing or expired and a refresh cookie is
+present; nothing is written in response to it. An ended session is `anonymous`,
+never renewable. The hint tells the host how the session started — `lti` or
+`other`, the only distinction the browser ever sees — and whether it ended for
+replay. `unavailable` means `checkAccess` failed. Every caller that reads session
+state handles `unavailable` explicitly: the server-function gates answer with a
+retryable 503, page guards show a manual retry, and the agent authorization
+endpoint redirects with `error=temporarily_unavailable`.
 
 ### Renewal
 
 Renewal is a dedicated server function per domain — `renewUserSession`
 (`modules/app/session/renew.ts`) and `renewAdminSession`
-(`modules/admin/session/renew.ts`). It calls `TokenRefreshService` and, on
+(`modules/admin/session/renew.ts`). It calls core's `refreshTokens` and, on
 success, writes the new cookie pair. Its outcome tells the browser what happened:
 
 ```ts
 // packages/host-tanstack-start/src/lib/session/renewal.ts
 export type RenewalOutcome =
   | { status: 'unchanged' | 'renewed'; principal: Principal }
-  | { status: 'terminal' | 'transient' }
+  | { status: 'terminal'; hint?: SessionHint }
+  | { status: 'transient' }
 ```
 
-`terminal` means the refresh token is no longer usable (the next step is sign-in);
-`transient` means the attempt failed for a reason worth retrying, such as a
-network error. **A failed renewal never clears cookies**; only a sign-out does.
+`terminal` means core refused the refresh token, and carries the refusal's hint
+when core gave one. `transient` means the attempt failed for a reason worth
+retrying, such as a network error or a database outage. **A failed renewal never
+clears cookies**; only a sign-out or a successful password change does.
 
 The browser coordinates renewals (`lib/session/coordination.ts`): one renewal per
 domain at a time in each tab, extended across tabs with Web Locks where the
 browser offers them, and sign-in and sign-out notices broadcast to other tabs
 with `BroadcastChannel`. Each mechanism is feature-detected and degrades to the
 in-tab queue, which matters inside an LMS iframe where storage may be partitioned
-or denied.
+or denied. Coordination matters more than before: two tabs that both rotate the
+same refresh token outside the grace window end their session as replay.
 
 Renewal happens in three places:
 
 - **On client navigation** into a protected layout, its guard renews in the
-  browser before deciding. A `terminal` outcome sends the user to sign-in; a
-  `transient` one shows a manual retry instead of signing them out.
+  browser before deciding. A `terminal` outcome goes to
+  [recovery](#recovery-sign-in-or-relaunch); a `transient` one shows a manual
+  retry instead of signing the user out.
 - **On a server render** of a protected page with a renewable session, the
   server cannot renew on the browser's behalf, so it redirects to a small
   bootstrap page — `/auth/renew` (learner) or `/admin/renew` — which renews in the
@@ -193,27 +355,67 @@ Renewal happens in three places:
 
 The session middleware (`appSessionMiddleware`, `adminSessionMiddleware`) verifies
 the session *before* the server function's handler runs, and answers in one of
-three ways without running it:
+four ways without running it. Each answer is marked with the
+`x-modulus-auth-boundary` header, and the browser acts only on marked
+responses; a 401 from a business handler is an ordinary error:
 
 | Answer | Status | When |
 | --- | --- | --- |
 | `renew` | 401, `x-modulus-auth-boundary: renew` | the session is renewable |
-| `changed` | 409, `x-modulus-auth-boundary: changed` | the verified user is not the user the page expects |
-| `unauthorized` | 401 | there is no session |
+| `changed` | 409, `x-modulus-auth-boundary: changed` | the verified session is not the one the page expects |
+| `unauthorized` | 401, `x-modulus-auth-boundary: unauthorized` | there is no usable session; `x-modulus-session-hint: lti` or `other` carries the hint when one is known |
+| `unavailable` | 503, `x-modulus-auth-boundary: unavailable` | `checkAccess` failed |
 
 On a `renew` answer the browser renews once and replays the call — only if the
-renewed user is the same one the page expects. Because the handler did not run,
-the replay cannot repeat a mutation.
+renewed principal is the one the page expects. Because the handler did not run,
+the replay cannot repeat a mutation. An `unauthorized` answer, or a `terminal`
+renewal, throws `SessionEndedError` with the hint; an `unavailable` answer throws
+the retryable `SessionUnavailableError`.
+
+### Recovery: Sign-In or Relaunch
+
+A learner whose session came from an LTI launch, or who is inside the LMS frame,
+cannot use the sign-in page: they have no password, and the frame cannot complete
+an OAuth sign-in. `recoveryFor` (`lib/session/recovery.ts`) decides what a user
+whose session cannot continue sees:
+
+| Domain | Framed | Hint | Shows |
+| --- | --- | --- | --- |
+| learner | yes | any | **Relaunch from Canvas** |
+| learner | no | `lti` | Relaunch from Canvas, with a link to sign-in |
+| learner | no | `other` | Sign-in |
+| learner | no | none | Sign-in, with a note for anyone who came from Canvas |
+| admin | — | `replay` | Sign-in, explaining that the session ended for security reasons |
+| admin | — | otherwise | Sign-in |
+
+In the browser, a page is framed when `window.top !== window.self`. On the
+server, the navigation request's `Sec-Fetch-Dest: iframe` header says so; when
+the header is missing the page is treated as top-level. The learner sign-in page
+runs the same decision on load, so a framed visitor who reaches it by any path
+sees the relaunch view instead of the form. An outage never reaches
+`recoveryFor`: it always shows the retry view.
 
 ### The Expected Principal
 
-A page records the user it was rendered for — the **principal**, `{ domain,
-userId }` — from its own loader data (`SessionIdentity`,
-`lib/session/session-identity.tsx`), and every session-gated server-function call
-from that page sends it. Every call that arrives over HTTP must name it, reads
-and mutations alike; the only exemption is an in-process call made while the
-server renders the page itself, which has no page yet and acts on its own
-request's session:
+A page records whom it was rendered for — the **principal** — from its own loader
+data (`SessionIdentity`, `lib/session/session-identity.tsx`), and every
+session-gated server-function call from that page sends it:
+
+```ts
+// packages/host-tanstack-start/src/lib/session/principal.ts
+export type UserPrincipal = { domain: 'user'; userId: string }
+export type AdminPrincipal = { domain: 'admin'; userId: string; sessionId: string }
+```
+
+A learner principal is the user; an admin principal is the user and the session.
+So a learner who relaunches as the same user continues, while a second admin
+sign-in, even as the same admin, is a change. Rotation keeps the session id, so
+renewal is never a change. An admin principal without a session id matches
+nothing.
+
+Every call that arrives over HTTP must name the principal, reads and mutations
+alike; the only exemption is an in-process call made while the server renders
+the page itself, which has no page yet and acts on its own request's session:
 
 ```ts
 // packages/host-tanstack-start/src/lib/server-fn-guards.ts
@@ -226,10 +428,30 @@ cannot claim it. This closes the case where a form opens under one account,
 another tab signs in as a second account, and the first form's submission would
 otherwise run as the second.
 
-When a page learns that its session changed — a `changed` answer, or a sign-in or
-sign-out notice from another tab — `SessionIdentity` shows a blocking dialog that
-makes the page inert and offers a reload. A reload is a plain request for the
-page; nothing is resubmitted.
+When a page learns that its session changed — a `changed` answer, or a notice
+from another tab whose principal differs from the page's — `SessionIdentity`
+shows a blocking dialog that makes the page inert and offers a reload. A reload
+is a plain request for the page; nothing is resubmitted. A sign-out notice is
+always a change.
+
+### Sign-Out and Password Changes
+
+Sign-out (`signOutDomain`, `lib/session/password-sign-in.server.ts`) asks core's
+`endSession` to end the session, then clears the domain's cookies **whatever the
+result**: the user asked to leave. Each deletion repeats the attributes the
+cookie was written with — `Path`, `SameSite`, `Secure`, `HttpOnly` — so that a
+browser accepts it inside the LMS iframe, where the learner cookies are
+`SameSite=None; Secure`. When core cannot confirm the session ended
+(`ERR_DATABASE`, an unexpected error, or a throw), the sign-out redirects to
+`/?signed_out=unconfirmed`, and the destination renders `SignedOutNotice`: the
+browser is signed out, but the server-side session may still be live, so the
+user should change their password on a shared device.
+
+A successful password change or `setPassword` ends every session on the
+account, including the current one. The server function clears the domain's
+cookies and redirects to `/sign-in?ended=password` (or
+`/admin/sign-in?ended=password`), where the page explains that the password
+changed.
 
 ## Authorization: Abilities
 
@@ -305,7 +527,8 @@ The agent is how instrumented Ximera content authenticates to Modulus
 ([AGENT](./15-agent.md)). It is **not** an LMS session; it derives a narrowly-scoped
 credential from an already-authenticated learner, using the OAuth 2.0
 Authorization Code flow with **PKCE**, and it never receives PII. Two steps,
-backed by `agent_auth_codes` and `agent_refresh_tokens`:
+backed by `agent_auth_codes`. There is no agent refresh token: the agent renews
+its single access token in-band (see [Agent Renewal](#agent-renewal)).
 
 **1 — Create the auth code** (`createAuthCode`, called as a `user`-authed
 operation via the host's `routes/agent/authorize`). The learner is already
@@ -383,8 +606,8 @@ const access_token = await this.tokenIssuer.createAccessToken({ user, activity, 
 return { access_token, api_base_url, user: { id, full_name }, scope_id, scope_name }
 ```
 
-The access-token payload is `{ user: {id, full_name?}, activity_id, scope_id,
-renew_after }`. `scope_name` is nullable display metadata returned beside the
+The access-token payload is `{ typ: 'agent', user: {id, full_name?}, activity_id,
+scope_id, renew_after, sv }`. `scope_name` is nullable display metadata returned beside the
 token and exposed through authenticated `AuthStatus`; it is not a JWT identity
 claim. State services derive the complete `(user_id, activity_id, scope_id)`
 tuple from the verified token. `scope_id` is a partition label, not an
@@ -395,13 +618,35 @@ no email, no LMS identity, no abilities. `renew_after` (≈60s) is a hint tellin
 the agent when to refresh; the host turns a verified token into an `AgentAuth`:
 
 ```ts
-// packages/host-tanstack-start/src/core-adapter.ts (excerpt)
-const result = await tokenVerifiers.agent.verifyAccessToken(bearerToken)
+// packages/host-tanstack-start/src/lib/core/instance.ts (excerpt)
+const result = await verifiers.agent.verifyAccessToken(parts[1])
 if (result.status === 'valid') {
-  const { activity_id, user, scope_id, renew_after } = result.payload
-  return { requestId, agentAuth: new AgentAuth(user.id, activity_id, scope_id, renew_after) }
+  const { activity_id, scope_id, user, renew_after, sv } = result.payload
+  return {
+    requestId,
+    agentAuth: new AgentAuth(user.id, activity_id, scope_id, renew_after, sv),
+  }
 }
 ```
+
+### Agent Renewal
+
+`sv` is the account's session version at the moment the learner's session
+authorized the code. `createAuthCode` stores the version from the learner's
+verified session on the code, in `agent_auth_codes.session_version`, and
+`claimAuthCode` refuses a code whose version no longer matches the account's, so
+a code authorized before a password change cannot be exchanged after it. The
+token carries the code's version as `sv`.
+
+Once `renew_after` has passed, the next request re-reads the user row, re-checks
+that the user is enabled and the activity exists, and requires
+`session_version === sv` before it re-mints the token
+(`modules/agent/auth/services/token-refresh.ts`). A mismatch is
+`ERR_UNAUTHORIZED`, which the agent reports as `session-expired`. So an
+account-wide revocation — a password change, an administrator's reset,
+`setPassword`, disablement, or an LTI unlink — stops writes from open activity
+tabs within one renewal interval, about 60 seconds. Sign-out does not; see
+[Honest Notes](#honest-notes--open-questions).
 
 ### Admitting the Activity URL
 
@@ -535,8 +780,11 @@ cookie or header itself ([ARCHITECTURE → Single-instance](./09-architecture.md
 The TanStack Start host builds each context in
 `packages/host-tanstack-start/src/lib/core/start-adapter.ts`:
 
-- `getCoreUserRequestContext()` verifies the learner session and builds
-  `UserAuth(id, abilities)`.
+- `getCoreUserRequestContext()` verifies the learner session with
+  `checkAccess` and builds `UserAuth(id, abilities, sessionVersion)`. It throws
+  `SessionUnavailableError` when the session cannot be checked, so a caller
+  outside the session middleware cannot mistake an outage for a signed-out
+  user.
 - `getCoreAdminRequestContext()` does the same for the admin session.
 - `getCoreAgentRequestContext(request)` parses the `Authorization: Bearer` header,
   verifies it with the agent verifier, and builds `AgentAuth`.
@@ -553,7 +801,8 @@ modules' server code (`*.server.ts`) reaches the same adapter through
 The OAuth and agent endpoints are server routes under `src/routes/routes/`
 (`oauth/{google,github}`, `agent/authorize`, `agent/token`, `agent/activity`),
 each a thin handler over the corresponding command. `GET /routes/auth/session`
-reports the learner session for compatibility. The former `auth/refresh` and
+reports the learner session for compatibility, and answers 503 when the session
+cannot be checked. The former `auth/refresh` and
 `admin/refresh` endpoints are retired: renewal is the explicit server function
 described in [Host Sessions](#host-sessions-verification-and-explicit-renewal).
 
@@ -563,8 +812,8 @@ Flagged in the code, worth knowing before relying on these paths:
 
 - **Learner sessions under third-party-cookie blocking.** The learner cookies are
   `SameSite=None; Secure` so that they work inside the LMS iframe. A browser that
-  blocks third-party cookies drops them there, and the learner reaches the
-  bounded "session unavailable" state rather than a working session. Adding the
+  blocks third-party cookies drops them there, and the learner is asked to
+  relaunch from Canvas rather than reaching a working session. Adding the
   `Partitioned` attribute (CHIPS) would keep them, at the cost of separating the
   LMS-framed session from a direct visit; the decision is open as GitHub issue
   #10. Safari has not been tested in the iframe.
@@ -573,20 +822,37 @@ Flagged in the code, worth knowing before relying on these paths:
   exists and outcomes are recorded to `user_logins`, but lockout/back-off on
   repeated failures is a `TODO`, as are timing-attack mitigations on
   password sign-in.
+- **Sign-out does not stop open activity tabs.** An activity tab that is
+  already authorized keeps writing progress until it is reloaded or closed, or
+  the account is revoked account-wide. Every LTI launch creates its own session,
+  and learner sign-in does not end the session it replaces, so binding agent
+  tokens to one session would not cover it either. A design in which a same-user
+  launch continues the existing session would let sign-out stop every tab in one
+  browser; it is deferred.
+- **Signing out of Canvas does not reach Modulus.** LTI has no sign-out signal.
+- **Learner sessions accumulate.** Every LTI launch creates a session that stays
+  live until it expires. The 48-hour LTI lifetime and the housekeeping worker
+  bound the table at roughly the launch rate times nine days; watch its size on a
+  first real deployment.
+- **Direct visits after 48 hours need a relaunch.** A learner who returns to an
+  activity from a bookmark more than 48 hours after their last launch gets
+  `access_denied` from the agent's authorization and has to relaunch from
+  Canvas.
+- **Sign-out inside a real Canvas iframe is untested.** The attribute-matched
+  cookie deletions follow the cookie rules, and the HTTP suite pins their
+  attributes, but no one has yet confirmed them in a Canvas iframe.
 - **Agent token lifetime.** `AgentTokenIssuer` signs the agent access token with
   its own expiry (`sign(payload, 'agent')`; `config.jwt.expires.agent` ←
   `AGENT_JWT_EXPIRES_IN`, defaulting to the refresh expiry). The real revocation
   cadence is `renew_after` (`config.jwt.agent.renewAfterSeconds` ←
   `AGENT_JWT_RENEW_AFTER_SECONDS`, ~60s): past it, every request re-validates that
-  the user is still enabled and the activity still exists before re-minting the
-  token, so `exp` only bounds a fully idle tab.
+  the user is still enabled, the session version still matches and the activity
+  still exists before re-minting the token, so `exp` only bounds a fully idle
+  tab.
 - **Agent renewal preserves scope.** Renewal carries the verified token's
   `scope_id` forward unchanged while re-checking that the user remains enabled
   and the activity still exists; it does not resolve a fresh scope from browser
   storage.
-- **Agent refresh-token rotation.** `agent_refresh_tokens` carries `used_at` for
-  rotation/replay detection; confirm the issuing/rotation path is fully wired as
-  the agent matures.
 - **`permissions.ability` nullability.** `getUserAbilities` filters nulls with a
   `TODO` questioning why the column is nullable at all.
 - **The agent authorization endpoint remains an open redirect.** The syntactic
@@ -620,3 +886,7 @@ Flagged in the code, worth knowing before relying on these paths:
 - [AGENT](./15-agent.md) — the client side of the PKCE flow and registry validation.
 - [SECURITY-AND-PRIVACY](./21-security-and-privacy.md) — the data-isolation and
   FERPA posture these mechanisms uphold.
+- [DATA-MODEL → Sessions](./11-data-model.md#9-sessions) — the session tables
+  and the session version, column by column.
+- [DEPLOYMENT → Sessions](./19-deployment.md#sessions) — the settings for session
+  lifetimes, the learner grace window, and retention.

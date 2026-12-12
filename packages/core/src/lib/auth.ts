@@ -1,9 +1,16 @@
 import { ERR_FORBIDDEN } from './errors.js'
 
 export class UserAuth {
+  /**
+   * @param sessionVersion The session version of the verified learner session
+   *   (`checkAccess`'s `valid` result). A live session's version always
+   *   equals the account's. An authorization code stores it (revocable-sessions
+   *   spec: Agent Tokens).
+   */
   constructor(
     public readonly id: string,
-    public readonly abilities: string[]
+    public readonly abilities: string[],
+    public readonly sessionVersion: number
   ) {}
 
   hasAbility(ability: string) {
@@ -57,12 +64,17 @@ export class AdminAuth {
   }
 }
 
-// TODO
+/**
+ * A verified agent token. `sv` is the account session version the token was
+ * issued under; renewal refuses it once the account's version has moved on
+ * (revocable-sessions spec: Agent Tokens).
+ */
 export class AgentAuth {
   constructor(
     public readonly user_id: string,
     public readonly activity_id: string,
     public readonly scope_id: string,
-    public readonly renew_after: number
+    public readonly renew_after: number,
+    public readonly sv: number
   ) {}
 }

@@ -103,7 +103,8 @@ relationship to the wider Ximera community.
 ### [Data Model](./11-data-model.md) — Available
 The canonical reference for the database schema. Covers the entity groups and
 how they relate — identity and roles, enrollment and membership, the
-activity-tracking core, LTI tables, and agent authentication — and explains the
+activity-tracking core, LTI tables, agent authentication, and the learner and
+admin session tables with their session versions — and explains the
 two recorded signal shapes: time-series progress and the latest page-state
 snapshot. Defines canonical activity URL identity, the spelling distinctions it
 preserves, and the per-code URL prefix. Includes the migration and seed story.
@@ -111,8 +112,10 @@ preserves, and the per-code URL prefix. Includes the migration and seed story.
 ### [Authentication & Authorization](./12-authn-authz.md) — Available
 How Modulus answers *who are you?* and *what may you do?* for its three actor
 types — learners, administrators, and instrumentation agents. Covers the JWT
-layer, per-actor sessions and token refresh, the host's verification-only
-sessions with explicit renewal and the expected-principal check,
+layer, revocable per-actor sessions with rotation, replay detection, absolute
+lifetimes and account-wide revocation, the host's verification-only sessions
+with explicit renewal, the marked boundary, recovery by sign-in or relaunch,
+sign-out and the expected-principal check,
 ability-based authorization, and the agent's OAuth 2.0 + PKCE flow, with a
 worked login-to-authorized-call path for each actor.
 
@@ -209,9 +212,11 @@ selected via `DEPLOYMENT_MODE`: what each mode serves, how route surfaces are
 classified and gated (the server-entry path gate plus the server-function
 surface middleware), the background-jobs switch and eager boot, graceful
 shutdown and its deadline chain, the LTI launch-interstitial switch, the
-rule that a frontend instance may never run jobs, and how the database schema is
+session lifetime and retention settings, the rule that a frontend instance may
+never run jobs, and how the database schema is
 applied and checked at release — the `modulus db` commands, the boot-time check,
-the Fly `release_command`, and adopting an existing database.
+the Fly `release_command`, the stopped-instance upgrade to revocable sessions,
+and adopting an existing database.
 
 ### [Installing Modulus](./04-installation.md) — Draft
 An existing implementation recipe based on the reference application and
@@ -237,7 +242,8 @@ and per-release upgrade notes remain to be completed.
 
 ### [Security & Privacy](./21-security-and-privacy.md) — Available
 The security and privacy posture: the principle of storing as little as
-possible, the LTI identity abstraction, what data is and is not retained,
+possible, the LTI identity abstraction, what data is and is not retained, the
+personal data each token carries, session revocation and absolute lifetimes,
 retention and FERPA considerations, and the threat model.
 
 ### Accessibility — Planned

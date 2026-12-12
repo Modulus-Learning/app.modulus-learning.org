@@ -1,9 +1,10 @@
 import { createCsrfMiddleware, createMiddleware } from '@tanstack/react-start'
-import { deleteCookie, getCookie, setResponseHeader } from '@tanstack/react-start/server'
+import { getCookie, setCookie, setResponseHeader } from '@tanstack/react-start/server'
 
 import { getServerConfig } from '@/config/index'
 import { cspHeaderFor, generateNonce } from '@/lib/csp-policy'
 import { annotateRequest, getRequestScope } from '@/lib/request-scope'
+import { flashCookieDelete } from '@/lib/session/cookies'
 
 /**
  * TanStack Start instance configuration (spec: Request lifecycle mapping).
@@ -43,12 +44,15 @@ const requestKindMiddleware = createMiddleware().server(
 
 const flashMiddleware = createMiddleware().server(({ next, handlerType }) => {
   if (handlerType === 'router') {
-    const { name } = getServerConfig().cookies.flash
-    const flash = getCookie(name)
+    const settings = getServerConfig().cookies.flash
+    const flash = getCookie(settings.name)
     if (flash != null) {
       const scope = getRequestScope()
       if (scope != null) scope.flash = flash
-      deleteCookie(name, { path: '/' })
+      // With the write's attributes, or a `SameSite=None` flash set inside
+      // the Canvas frame would never be deleted (Finding 21).
+      const deletion = flashCookieDelete(settings)
+      setCookie(deletion.name, deletion.value, deletion.options)
     }
   }
   return next()

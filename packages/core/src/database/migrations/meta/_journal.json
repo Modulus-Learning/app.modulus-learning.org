@@ -120,6 +120,13 @@
       "when": 1788427942058,
       "tag": "0016_sad_jackpot",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797052792967,
+      "tag": "0017_tiny_darkstar",
+      "breakpoints": true
     }
   ]
 }

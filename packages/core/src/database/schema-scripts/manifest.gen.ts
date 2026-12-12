@@ -16,4 +16,5 @@ export const RELEASE_SCRIPTS: readonly ScriptRecord[] = [
   { name: '2026-10-28-001-rename-manager-admin-role.sql', checksum: 'f44a7d72cc2817bd477a56cc6c40095839653df1b20e06f3ac2b85084441249a' },
   { name: '2026-11-12-001-grant-manager-abilities.sql', checksum: '450e5d55256574e395d8e3328dad30041f6752942a096a187fc51c1d032b2a38' },
   { name: '2026-12-06-001-create-default-scope.sql', checksum: 'f0f241f4794b3476754fa1df99a9706087fd29ff42814c23ddbfb8edce407070' },
+  { name: '2026-12-12-001-migrate-revocable-sessions.sql', checksum: 'd86023df119c0a137955e23e9f2369c0dd300e1224a297d24283714be6a02db2' },
 ]

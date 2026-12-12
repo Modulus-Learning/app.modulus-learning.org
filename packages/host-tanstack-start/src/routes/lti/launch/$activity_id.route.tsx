@@ -2,6 +2,8 @@ import { createFileRoute, type FileRoutesByPath, lazyRouteComponent } from '@tan
 
 import { z } from 'zod'
 
+import { requireAvailable } from '@/lib/session/route-guard'
+import { SessionGuardError } from '@/lib/session/session-retry'
 import { getActivityLaunchViewFn } from '@/modules/app/activity/activity-launch-view-fn'
 import { getUserSessionFn } from '@/modules/app/session/session-state'
 import type { RouteParams } from '@/lib/route-params'
@@ -21,12 +23,16 @@ export const createRoute = <TPath extends keyof FileRoutesByPath>(path: TPath) =
       const scope = z.uuid().safeParse(deps.scope_id)
       if (!activity.success || !scope.success) return { kind: 'invalid' as const }
 
-      const [result, { session }] = await Promise.all([
+      // During an outage both reject or report it, and the retry view shows
+      // instead of `needs_user`.
+      const [result, snapshot] = await Promise.all([
         getActivityLaunchViewFn({ data: { activity_id: activity.data, scope_id: scope.data } }),
         getUserSessionFn(),
       ])
+      const { session } = requireAvailable(snapshot)
       return { kind: 'result' as const, result, session }
     },
+    errorComponent: SessionGuardError,
     component: lazyRouteComponent(() => import('./$activity_id.page'), 'Page'),
   })
   return Route

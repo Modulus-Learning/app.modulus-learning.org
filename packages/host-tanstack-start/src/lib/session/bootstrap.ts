@@ -1,4 +1,5 @@
 import { safeCallbackPath } from '@/lib/safe-redirect'
+import { endedParamFor, isRelaunch, type Recovery, recoveryFor } from './recovery'
 import type { SessionDomain } from './principal'
 import type { RenewalOutcome } from './renewal'
 
@@ -42,8 +43,16 @@ const withMarker = (path: string): string => {
   return `${url.pathname}${url.search}${url.hash}`
 }
 
-const signInHref = (domain: SessionDomain, returnTo: string) =>
-  `${SIGN_IN_PATH[domain]}?callbackUrl=${encodeURIComponent(stripMarker(returnTo))}`
+/**
+ * The sign-in page for a domain, returning to `returnTo`. A recovery adds its
+ * `?ended=` value, so the page shows the same explanation (see `./recovery`).
+ */
+export const signInHref = (domain: SessionDomain, returnTo: string, recovery?: Recovery) => {
+  const params = new URLSearchParams({ callbackUrl: stripMarker(returnTo) })
+  const ended = recovery == null ? undefined : endedParamFor(recovery)
+  if (ended != null) params.set('ended', ended)
+  return `${SIGN_IN_PATH[domain]}?${params}`
+}
 
 /**
  * Where a server render with an expired-but-renewable session should send the
@@ -59,7 +68,8 @@ export const ssrRecoveryHref = (domain: SessionDomain, requestedPath: string): s
 
 export type BootstrapStep =
   | { kind: 'navigate'; href: string }
-  | { kind: 'session-unavailable' }
+  // The relaunch view; at top level after an LTI session, with a sign-in link.
+  | { kind: 'relaunch'; signInHref?: string }
   | { kind: 'retry' }
 
 /** What the bootstrap page does with a renewal outcome. */
@@ -74,12 +84,21 @@ export const bootstrapStep = (args: {
     case 'renewed':
     case 'unchanged':
       return { kind: 'navigate', href: withMarker(stripMarker(returnTo)) }
-    case 'terminal':
-      // LTI-provisioned learners have no password, so sign-in inside the
-      // Canvas frame is a dead end: show the relaunch message instead.
-      return args.framed && args.domain === 'user'
-        ? { kind: 'session-unavailable' }
-        : { kind: 'navigate', href: signInHref(args.domain, returnTo) }
+    case 'terminal': {
+      // Every terminal outcome goes through the recovery decision.
+      const recovery = recoveryFor({
+        domain: args.domain,
+        framed: args.framed,
+        hint: args.outcome.hint,
+      })
+      if (recovery === 'relaunch') return { kind: 'relaunch' }
+      // The relaunch view itself, not a redirect to sign-in: the user can
+      // still choose sign-in from it.
+      if (isRelaunch(recovery)) {
+        return { kind: 'relaunch', signInHref: signInHref(args.domain, returnTo) }
+      }
+      return { kind: 'navigate', href: signInHref(args.domain, returnTo, recovery) }
+    }
     case 'transient':
       return { kind: 'retry' }
   }

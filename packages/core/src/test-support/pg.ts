@@ -47,7 +47,7 @@ import type { DB } from '@/database/index.js'
 import type { LtiKeyStore } from '@/lib/lti-keystore.js'
 import type { AgentTokenIssuer } from '@/modules/agent/auth/services/token-issuer.js'
 import type { LtiSignInService } from '@/modules/app/session/services/lti-sign-in.js'
-import type { TokenIssuer } from '@/modules/app/session/services/token-issuer.js'
+import type { UserSessionIssuer } from '@/modules/app/session/services/session.js'
 
 const MIGRATIONS_FOLDER = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -126,7 +126,7 @@ export type TestServices = {
   makeLtiLaunch: (deps: {
     config: Config
     ltiSignInService: LtiSignInService
-    tokenIssuer: TokenIssuer
+    sessionIssuer: UserSessionIssuer
   }) => LtiLaunchService
   makeSubmitter: (agsClient: LtiAgsClient) => LtiScoreSubmitter
 }
@@ -248,7 +248,7 @@ export async function setupTestHarness(): Promise<TestHarness> {
         tokenIssuer,
         activityRegistration: { service: activityRegistration },
       }),
-    makeLtiLaunch: ({ config, ltiSignInService, tokenIssuer }) =>
+    makeLtiLaunch: ({ config, ltiSignInService, sessionIssuer }) =>
       new LtiLaunchService({
         logger,
         config,
@@ -256,7 +256,7 @@ export async function setupTestHarness(): Promise<TestHarness> {
         queries: repos.ltiQueries,
         mutations: repos.ltiMutations,
         activities: { queries: repos.appActivityQueries, enrollmentService: enrollment },
-        session: { ltiSignInService, tokenIssuer },
+        session: { ltiSignInService, sessionIssuer },
         lmsAdapter: canvasAdapter(),
       }),
     makeSubmitter: (agsClient) =>

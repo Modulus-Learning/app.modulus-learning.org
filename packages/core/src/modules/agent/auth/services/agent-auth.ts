@@ -88,6 +88,9 @@ export class AgentAuthService extends BaseService {
     const code = randomBytes(60).toString('base64url')
     const expires_at = new Date(Date.now() + 1000 * 60 * 5)
 
+    // The code carries the session version of the learner session that
+    // authorized it (from `checkAccess`, through `UserAuth`), so a revocation
+    // that commits before the exchange refuses it.
     await this.mutations.createAuthCode({
       code,
       user_id: userAuth.id,
@@ -96,6 +99,7 @@ export class AgentAuthService extends BaseService {
       code_challenge,
       scope_id: scope.id,
       expires_at,
+      session_version: userAuth.sessionVersion,
     })
 
     return { code }
@@ -145,6 +149,15 @@ export class AgentAuthService extends BaseService {
       }).log(this.logger)
     }
 
+    // A code authorized before an account-wide revocation can't be exchanged
+    // after it: the exchange would otherwise stamp the new version into a
+    // token that would keep renewing.
+    if (user.session_version !== authCode.session_version) {
+      throw ERR_UNAUTHORIZED({
+        message: 'Session version changed',
+      }).log(this.logger)
+    }
+
     // The protocol values above were compared exactly, as submitted: an
     // equivalent spelling is not the same `redirect_uri` to OAuth. Only the
     // activity lookup is canonical, because `createAuthCode` registered the
@@ -173,10 +186,14 @@ export class AgentAuthService extends BaseService {
     // TODO: Revisit and clean all this up, in conjunction with any updates
     // needed to the agent.  Is it better to send expiration times to the agent?
     // Should we send any other biographical information?
+    // The token carries the code's version. A revocation that commits after
+    // the comparison above leaves the token on the old version, and its first
+    // renewal (about 60 seconds) refuses it.
     const access_token = await this.tokenIssuer.createAccessToken({
       user,
       activity,
       scope_id: scope.id,
+      sv: authCode.session_version,
     })
 
     return {

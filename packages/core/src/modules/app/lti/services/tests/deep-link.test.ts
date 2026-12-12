@@ -93,7 +93,7 @@ const seedLaunch = async (launchIds: string[], { urlPrefix }: { urlPrefix?: stri
     })
   }
 
-  return { userAuth: new UserAuth(userId, []), activityCodeId }
+  return { userAuth: new UserAuth(userId, [], 1), activityCodeId }
 }
 
 const seedRule = async (origin = ORIGIN): Promise<void> => {
