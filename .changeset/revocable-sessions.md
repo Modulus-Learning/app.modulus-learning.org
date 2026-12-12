@@ -22,6 +22,7 @@ Breaking changes:
 Upgrading an installation:
 
 - Stop every instance, run `modulus db upgrade`, then start the new release. The `2026-12-12-001-migrate-revocable-sessions.sql` release script adds the session tables and versions, deletes outstanding agent authorization codes and drops the unused `agent_refresh_tokens` table. Don't run it beside the previous release. On Fly, scale every app to zero first instead of relying on the rolling deploy.
+- `modulus db init` and `modulus db upgrade` now apply their SQL with the `search_path` pinned to `public`, and `drizzle:migrate` connects the same way. Before, a database role named `modulus` put new tables in the release-script ledger's `modulus` schema, because the default path, `"$user", public`, found that schema first. Earlier release scripts that created tables predate the ledger, so existing installations aren't affected.
 - Five optional settings change the defaults: `USER_LTI_SESSION_MAX_AGE_SECONDS`, `USER_SESSION_MAX_AGE_SECONDS`, `ADMIN_SESSION_MAX_AGE_SECONDS`, `USER_SESSION_REFRESH_GRACE_SECONDS` and `SESSION_RETENTION_SECONDS`. Set the same values on every instance.
 - When sign-out can't confirm that the server ended the session, it redirects to `/?signed_out=unconfirmed`. The admin sign-in page shows the notice. Hosts other than the reference gradebook should render `SignedOutNotice` (`@modulus-learning/host-tanstack-start/lib/session/signed-out-notice`) on their `/` page, as the gradebook's public layout does, so learners see it.
 

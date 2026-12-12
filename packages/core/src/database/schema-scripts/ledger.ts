@@ -20,6 +20,30 @@ export const openClient = async (connectionString: string): Promise<Client> => {
   return client
 }
 
+/**
+ * Run `work` with the session's `search_path` pinned to `public`, then restore
+ * the session default.
+ *
+ * The baseline and the release scripts, like Drizzle's own SQL, create tables
+ * without naming a schema, so PostgreSQL puts them in the first schema on the
+ * `search_path` that exists. The default path is `"$user", public`. When the
+ * connecting role is named `modulus`, `"$user"` resolves to the ledger's own
+ * schema, and every new table would land beside the ledger instead of in
+ * `public`. `SET` is session-level so that it outlives the scripts' own
+ * `BEGIN`/`COMMIT`.
+ */
+export const withPublicSearchPath = async <T>(
+  client: pg.ClientBase,
+  work: () => Promise<T>
+): Promise<T> => {
+  await client.query('SET search_path TO public')
+  try {
+    return await work()
+  } finally {
+    await client.query('RESET search_path')
+  }
+}
+
 export const withSchemaLock = async <T>(client: Client, work: () => Promise<T>): Promise<T> => {
   await client.query('SELECT pg_advisory_lock($1)', [LOCK_KEY])
   try {
