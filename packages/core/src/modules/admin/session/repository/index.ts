@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 
 import {
   adminPermissions,
@@ -208,6 +208,33 @@ export class AdminSessionStore extends BaseService implements SessionStore<Admin
       .set({ ...update, grace_used: true })
       .where(eq(adminSessions.id, id))
       .catch(this.utils.wrapDbErrorNew())
+  }
+
+  /**
+   * Delete the sessions that have been unusable for longer than the
+   * retention: ended before `cutoff`, or never ended but past their absolute
+   * or refresh expiry before it (`least(expires_at, refresh_expires_at) <
+   * cutoff`). Housekeeping calls it with `cutoff = now - retentionSeconds`.
+   * Returns how many rows were deleted.
+   */
+  @method
+  async pruneSessions(cutoff: Date): Promise<number> {
+    const deleted = await this.db
+      .get()
+      .delete(adminSessions)
+      .where(
+        or(
+          lt(adminSessions.ended_at, cutoff),
+          and(
+            isNull(adminSessions.ended_at),
+            or(lt(adminSessions.expires_at, cutoff), lt(adminSessions.refresh_expires_at, cutoff))
+          )
+        )
+      )
+      .returning({ id: adminSessions.id })
+      .catch(this.utils.wrapDbErrorNew())
+
+    return deleted.length
   }
 
   @method
