@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 
 import {
   adminPermissions,
@@ -230,16 +230,28 @@ export class AdminSessionStore extends BaseService implements SessionStore<Admin
       .update(adminUsers)
       .set({ session_version: sql`${adminUsers.session_version} + 1` })
       .where(eq(adminUsers.id, accountId))
-      .returning({ session_version: adminUsers.session_version })
+      .returning({ session_version: adminUsers.session_version, is_enabled: adminUsers.is_enabled })
       .catch(this.utils.wrapDbErrorNew())
 
     this.utils.assertExists(account, { message: 'admin account to revoke not found' })
+
+    // A disabled account has no live session, so there is nothing to end.
+    if (!account.is_enabled) {
+      return { session_version: account.session_version, ended: 0 }
+    }
 
     const ended = await this.db
       .get()
       .update(adminSessions)
       .set({ ended_at: end.at, end_reason: end.reason })
-      .where(and(eq(adminSessions.admin_user_id, accountId), isNull(adminSessions.ended_at)))
+      .where(
+        and(
+          eq(adminSessions.admin_user_id, accountId),
+          isNull(adminSessions.ended_at),
+          gt(adminSessions.expires_at, end.at),
+          eq(adminSessions.session_version, account.session_version - 1)
+        )
+      )
       .returning({ id: adminSessions.id })
       .catch(this.utils.wrapDbErrorNew())
 

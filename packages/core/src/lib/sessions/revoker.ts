@@ -73,7 +73,8 @@ export class SessionRevoker<TAccount extends LockedAccount, TAccess> extends Bas
 
   /**
    * Increment the account's `session_version` and end every live session on
-   * it. Runs inside the caller's transaction, after the caller has locked the
+   * it (see `SessionStore.endLiveSessions` for what counts as live, and why a
+   * caller disabling the account calls this first). Runs inside the caller's transaction, after the caller has locked the
    * account row, so the revocation commits or rolls back with the account
    * change that caused it.
    */

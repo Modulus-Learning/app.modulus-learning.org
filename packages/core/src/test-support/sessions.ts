@@ -104,6 +104,37 @@ export const createSessionKit = async (h: TestHarness, opts: SessionKitOptions =
   }
 }
 
+/** Wrap a store so every call it receives is recorded by name. */
+const recording = <T extends object>(real: T, calls: string[]): T =>
+  new Proxy(real, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver)
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        calls.push(String(prop))
+        return value.apply(target, args)
+      }
+    },
+  })
+
+/**
+ * A kit whose learner and admin stores record every call, for asserting that
+ * a path refuses a token before it touches the database. Clear `calls` after
+ * setting up and before the call under test.
+ */
+export const createRecordingSessionKit = async (
+  h: TestHarness,
+  opts: Omit<SessionKitOptions, 'userStore' | 'adminStore'> = {}
+) => {
+  const calls: string[] = []
+  const kit = await createSessionKit(h, {
+    ...opts,
+    userStore: (real) => recording(real, calls),
+    adminStore: (real) => recording(real, calls),
+  })
+  return { kit, calls }
+}
+
 export type SeededAccount = { id: string; password: string; session_version: number }
 
 /** An enabled learner with a password hash (an opaque string to this layer). */

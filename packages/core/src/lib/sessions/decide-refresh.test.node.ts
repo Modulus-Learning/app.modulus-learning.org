@@ -142,6 +142,12 @@ describe('decideRefresh grace (learner)', () => {
     assert.deepEqual(decide({ s, t: 4, graceSeconds: 0 }), REPLAY)
   })
 
+  it('with grace 0, treats the predecessor as replay when the clock is behind rotated_at', () => {
+    // A wall clock stepped back after the rotation: elapsed time is negative.
+    const s = session({ rotated_at: new Date(NOW + 5_000) })
+    assert.deepEqual(decide({ s, t: 4, graceSeconds: 0 }), REPLAY)
+  })
+
   it('never grants grace before any rotation', () => {
     const s = session({ generation: 2, rotated_at: null })
     assert.deepEqual(decide({ s, t: 1 }), REPLAY)

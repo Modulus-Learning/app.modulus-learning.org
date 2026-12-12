@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest'
 
-import { adminUsers, userSessions, users } from '@/database/schema/index.js'
+import { adminSessions, adminUsers, userSessions, users } from '@/database/schema/index.js'
 import { CoreError, ErrorCodes } from '@/lib/errors.js'
 import { setupTestHarness, type TestHarness } from '@/test-support/pg.js'
 import {
@@ -210,6 +210,74 @@ describe('endAllSessions', () => {
     assert.equal((await userSessionRow(h, other.issued.sessionId))?.ended_at, null)
   })
 
+  it('ends only live sessions: expired and prior-version rows keep their state', async () => {
+    const { account, issued: live } = await issueUser()
+    const expired = await kit.user.issuer.issue({
+      accountId: account.id,
+      observedVersion: 1,
+      origin: 'lti',
+      rememberMe: false,
+    })
+    const prior = await kit.user.issuer.issue({
+      accountId: account.id,
+      observedVersion: 1,
+      origin: 'password',
+      rememberMe: false,
+    })
+    await h.db
+      .update(userSessions)
+      .set({ expires_at: new Date(Date.now() - 1000) })
+      .where(eq(userSessions.id, expired.sessionId))
+    // A row left from before an earlier revocation that did not end it.
+    await h.db
+      .update(userSessions)
+      .set({ session_version: 0 })
+      .where(eq(userSessions.id, prior.sessionId))
+    const expiredBefore = await userSessionRow(h, expired.sessionId)
+    const priorBefore = await userSessionRow(h, prior.sessionId)
+
+    const result = await h.tx.withTransaction(async () => {
+      await kit.user.store.lockAccount(account.id)
+      return kit.user.revoker.endAllSessions(account.id)
+    })
+
+    assert.deepEqual(result, { session_version: 2, ended: 1 })
+    assert.equal((await userSessionRow(h, live.sessionId))?.end_reason, 'account_revoked')
+    assert.deepEqual(await userSessionRow(h, expired.sessionId), expiredBefore)
+    assert.deepEqual(await userSessionRow(h, prior.sessionId), priorBefore)
+  })
+
+  it('on a disabled account, increments the version and ends nothing', async () => {
+    const { account, issued } = await issueUser()
+    await h.db.update(users).set({ is_enabled: false }).where(eq(users.id, account.id))
+    const before = await userSessionRow(h, issued.sessionId)
+
+    const result = await h.tx.withTransaction(async () => {
+      await kit.user.store.lockAccount(account.id)
+      return kit.user.revoker.endAllSessions(account.id)
+    })
+
+    assert.deepEqual(result, { session_version: 2, ended: 0 })
+    assert.deepEqual(await userSessionRow(h, issued.sessionId), before)
+  })
+
+  it('ends a session when called before the caller disables the account (pre-change liveness)', async () => {
+    const { account, issued } = await issueUser()
+
+    await h.tx.withTransaction(async () => {
+      await kit.user.store.lockAccount(account.id)
+      await kit.user.revoker.endAllSessions(account.id)
+      // Through the transaction's connection: h.db would wait on our own lock.
+      await h.dbManager
+        .get()
+        .update(users)
+        .set({ is_enabled: false })
+        .where(eq(users.id, account.id))
+    })
+
+    assert.equal((await userSessionRow(h, issued.sessionId))?.end_reason, 'account_revoked')
+  })
+
   it('leaves the reason of a session that had already ended', async () => {
     const { account, issued } = await issueUser()
     await kit.user.revoker.endSession(issued.tokens.refresh.token)
@@ -239,6 +307,40 @@ describe('endAllSessions', () => {
     assert.equal((await adminSessionRow(h, issued.sessionId))?.end_reason, 'account_revoked')
     const [row] = await h.db.select().from(adminUsers).where(eq(adminUsers.id, admin.id))
     assert.equal(row?.session_version, 2)
+  })
+
+  it('for admins, ends only live sessions', async () => {
+    const admin = await seedAdmin(h)
+    const issue = () =>
+      kit.admin.issuer.issue({
+        accountId: admin.id,
+        observedVersion: 1,
+        origin: 'password',
+        rememberMe: false,
+      })
+    const live = await issue()
+    const expired = await issue()
+    const prior = await issue()
+    await h.db
+      .update(adminSessions)
+      .set({ expires_at: new Date(Date.now() - 1000) })
+      .where(eq(adminSessions.id, expired.sessionId))
+    await h.db
+      .update(adminSessions)
+      .set({ session_version: 0 })
+      .where(eq(adminSessions.id, prior.sessionId))
+    const expiredBefore = await adminSessionRow(h, expired.sessionId)
+    const priorBefore = await adminSessionRow(h, prior.sessionId)
+
+    const result = await h.tx.withTransaction(async () => {
+      await kit.admin.store.lockAccount(admin.id)
+      return kit.admin.revoker.endAllSessions(admin.id)
+    })
+
+    assert.deepEqual(result, { session_version: 2, ended: 1 })
+    assert.equal((await adminSessionRow(h, live.sessionId))?.end_reason, 'account_revoked')
+    assert.deepEqual(await adminSessionRow(h, expired.sessionId), expiredBefore)
+    assert.deepEqual(await adminSessionRow(h, prior.sessionId), priorBefore)
   })
 
   it('rolls back with its caller', async () => {

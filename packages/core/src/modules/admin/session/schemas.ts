@@ -40,14 +40,15 @@ export type RefreshTokenVerificationResult = JWTVerificationResult<RefreshTokenP
 // --- Revocable sessions -----------------------------------------------------
 // Token claims for session-backed admin tokens. See the learner schemas in
 // `modules/app/session/schemas.ts`. Phase 3 of the revocable-sessions plan
-// replaces the schemas above with these.
+// replaces the schemas above with these. Account ids are `z.guid()` for the
+// reason given there.
 
 export const sessionAccessTokenPayloadSchema = z.object({
   typ: z.literal('access'),
   dom: z.literal('admin'),
   sid: z.uuid(),
   user: z.strictObject({
-    id: z.string(),
+    id: z.guid(),
     given_name: z.string().nullable(),
     family_name: z.string().nullable(),
     email: z.string().nullable(),
@@ -63,7 +64,7 @@ export const sessionRefreshTokenPayloadSchema = z.object({
   dom: z.literal('admin'),
   sid: z.uuid(),
   gen: z.int().positive(),
-  admin_user_id: z.string(),
+  admin_user_id: z.guid(),
 })
 
 export type SessionRefreshTokenPayload = z.infer<typeof sessionRefreshTokenPayloadSchema>

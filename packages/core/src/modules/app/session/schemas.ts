@@ -39,13 +39,17 @@ export type RefreshTokenVerificationResult = JWTVerificationResult<RefreshTokenP
 
 export const sessionOriginSchema = z.enum(['lti', 'password', 'google', 'github', 'registration'])
 
+// Account ids are `z.guid()`, not `z.uuid()`: the columns are PostgreSQL `uuid`,
+// which stores any 8-4-4-4-12 hex value, including ids that predate uuidv7 and
+// are not RFC 9562 variants. A malformed id is refused at verification, before
+// any session read. Session ids are always uuidv7, minted here.
 export const sessionAccessTokenPayloadSchema = z.object({
   typ: z.literal('access'),
   dom: z.literal('user'),
   sid: z.uuid(),
   origin: sessionOriginSchema,
   user: z.strictObject({
-    id: z.string(),
+    id: z.guid(),
     full_name: z.string().optional(),
   }),
   abilities: z.string().array(),
@@ -58,7 +62,7 @@ export const sessionRefreshTokenPayloadSchema = z.object({
   dom: z.literal('user'),
   sid: z.uuid(),
   gen: z.int().positive(),
-  user_id: z.string(),
+  user_id: z.guid(),
   origin: sessionOriginSchema,
 })
 

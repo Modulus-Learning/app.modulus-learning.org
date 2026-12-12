@@ -19,7 +19,13 @@ import { UserSessionCommands } from '@/modules/app/session/commands.js'
 import { UserSessionStore } from '@/modules/app/session/repository/index.js'
 import { UserSessionBinding, UserSessionVerifier } from '@/modules/app/session/services/session.js'
 import { setupTestHarness, type TestHarness } from '@/test-support/pg.js'
-import { createSessionKit, type SessionKit, seedAdmin, seedUser } from '@/test-support/sessions.js'
+import {
+  createRecordingSessionKit,
+  createSessionKit,
+  type SessionKit,
+  seedAdmin,
+  seedUser,
+} from '@/test-support/sessions.js'
 
 let h: TestHarness
 let kit: SessionKit
@@ -210,6 +216,39 @@ describe('checkAccess (learner)', () => {
     assert.deepEqual(await kit.user.verifier.checkAccess(`${header}.${payload}.AAAA`), {
       status: 'invalid',
     })
+  })
+
+  it('reports a validly signed token with a malformed account id as invalid, with no read', async () => {
+    const { kit: k, calls } = await createRecordingSessionKit(h)
+    const { issued } = await issueUser()
+    const admin = await issueAdmin()
+    const { token: learner } = await k.jwt.signer.sign(
+      {
+        typ: 'access',
+        dom: 'user',
+        sid: issued.sessionId,
+        origin: 'password',
+        user: { id: 'not-a-uuid' },
+        abilities: [],
+      },
+      'access'
+    )
+    const { token: adminToken } = await k.jwt.signer.sign(
+      {
+        typ: 'access',
+        dom: 'admin',
+        sid: admin.issued.sessionId,
+        user: { id: 'not-a-uuid', given_name: null, family_name: null, email: null },
+        abilities: [],
+        provider: 'admin_session',
+      },
+      'access'
+    )
+    calls.length = 0
+
+    assert.deepEqual(await k.user.verifier.checkAccess(learner), { status: 'invalid' })
+    assert.deepEqual(await k.admin.verifier.checkAccess(adminToken), { status: 'invalid' })
+    assert.deepEqual(calls, [])
   })
 
   it('reports a database failure as ERR_DATABASE, never as ended', async () => {

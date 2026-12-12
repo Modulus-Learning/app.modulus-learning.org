@@ -76,8 +76,11 @@ export const decideRefresh = ({
     domain === 'user' &&
     session.rotated_at != null &&
     !session.grace_used &&
-    // Strict: at exactly rotated_at + grace the predecessor is replay, and a
-    // grace of 0 grants nothing, not even at the rotation instant.
+    // A grace of 0 is strict mode and grants nothing, whatever the clocks say.
+    // It is checked on its own, so a wall clock stepped back behind
+    // rotated_at cannot make the elapsed time negative and pass the test below.
+    graceSeconds > 0 &&
+    // At exactly rotated_at + grace the predecessor is replay.
     nowMs - session.rotated_at.getTime() < graceSeconds * 1000
   ) {
     return { action: 'grace' }

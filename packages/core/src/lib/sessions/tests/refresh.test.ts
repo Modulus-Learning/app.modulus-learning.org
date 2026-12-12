@@ -16,6 +16,7 @@ import { holdLock, waitForLockWaiters } from '@/test-support/locks.js'
 import { setupTestHarness, type TestHarness } from '@/test-support/pg.js'
 import {
   adminSessionRow,
+  createRecordingSessionKit,
   createSessionKit,
   type SessionKit,
   seedAdmin,
@@ -180,23 +181,8 @@ describe('refresh: rotation', () => {
 })
 
 describe('refresh: before the database', () => {
-  /** A kit whose learner store records every call. */
   const countingKit = async () => {
-    const calls: string[] = []
-    const k = await createSessionKit(h, {
-      graceSeconds: GRACE_SECONDS,
-      userStore: (real) =>
-        new Proxy(real, {
-          get(target, prop, receiver) {
-            const value = Reflect.get(target, prop, receiver)
-            if (typeof value !== 'function') return value
-            return (...args: unknown[]) => {
-              calls.push(String(prop))
-              return value.apply(target, args)
-            }
-          },
-        }),
-    })
+    const { kit: k, calls } = await createRecordingSessionKit(h, { graceSeconds: GRACE_SECONDS })
     return { k, calls }
   }
 
@@ -257,6 +243,62 @@ describe('refresh: before the database', () => {
     }
     assert.deepEqual(calls, [])
     assert.equal((await userSessionRow(h, issued.sessionId))?.generation, 1)
+  })
+
+  it('a malformed account id, validly signed, is refused with no hint and no read', async () => {
+    const { k, calls } = await countingKit()
+    const { issued } = await issueUser(k, 'lti')
+    const admin = await issueAdmin(k)
+    const learnerClaims = {
+      typ: 'refresh',
+      dom: 'user',
+      sid: issued.sessionId,
+      gen: 1,
+      user_id: 'not-a-uuid',
+      origin: 'lti',
+    }
+    const adminClaims = {
+      typ: 'refresh',
+      dom: 'admin',
+      sid: admin.issued.sessionId,
+      gen: 1,
+      admin_user_id: 'not-a-uuid',
+    }
+    const { token: learner } = await k.jwt.signer.sign(learnerClaims, 'refresh')
+    const { token: learnerExpired } = await k.jwt.signer.sign(learnerClaims, 'refresh', {
+      notAfterMs: Date.now() - 1000,
+    })
+    const { token: adminToken } = await k.jwt.signer.sign(adminClaims, 'refresh')
+    calls.length = 0
+
+    // No origin hint even for the expired one: its claims do not parse.
+    assert.deepEqual(await k.user.refresher.refresh(learner), { status: 'refused', details: {} })
+    assert.deepEqual(await k.user.refresher.refresh(learnerExpired), {
+      status: 'refused',
+      details: {},
+    })
+    assert.deepEqual(await k.admin.refresher.refresh(adminToken), {
+      status: 'refused',
+      details: {},
+    })
+    assert.deepEqual(await k.user.revoker.endSession(learner), { ended: false })
+    assert.deepEqual(await k.admin.revoker.endSession(adminToken), { ended: false })
+    assert.deepEqual(calls, [])
+  })
+
+  it('an account id that is not an RFC 9562 uuid but is valid in PostgreSQL is accepted', async () => {
+    const id = '00000000-0000-0000-0000-00000000000a'
+    const account = await seedUser(h, { id })
+    const issued = await kit.user.issuer.issue({
+      accountId: account.id,
+      observedVersion: account.session_version,
+      origin: 'password',
+      rememberMe: false,
+    })
+
+    assert.equal(decodeJwt(issued.tokens.refresh.token).user_id, id)
+    assert.equal((await kit.user.verifier.checkAccess(issued.tokens.access.token)).status, 'valid')
+    assert.equal(gen(issuedToken(await kit.user.refresher.refresh(issued.tokens.refresh.token))), 2)
   })
 
   it('admin: a learner refresh token gives no hint', async () => {

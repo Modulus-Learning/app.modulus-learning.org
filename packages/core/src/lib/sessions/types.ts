@@ -83,8 +83,15 @@ export interface SessionStore<TAccount extends LockedAccount> {
   /** End one session. Applies only while it hasn't ended. */
   endSession(id: string, end: { reason: EndReason; at: Date }): Promise<void>
   /**
-   * Increment the account's `session_version` and end every session on it
-   * that hasn't ended. The caller holds the account lock.
+   * Increment the account's `session_version` and end the sessions that were
+   * live just before: unended, unexpired at `end.at`, at the account's
+   * pre-increment version, on an enabled account. Expired, ended and
+   * prior-version rows keep their state, reason and retention clock.
+   *
+   * Liveness is judged on the account row as it stands at the call, so a
+   * caller disabling an account calls this before it writes `is_enabled =
+   * false`, in the same transaction. The caller holds the account lock.
+   * `ended` counts only the sessions this call ended.
    */
   endLiveSessions(
     accountId: string,
