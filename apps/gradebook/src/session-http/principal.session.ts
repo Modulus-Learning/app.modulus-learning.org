@@ -49,13 +49,16 @@ describe('native GET read, called remotely', () => {
     expect(response.headers.get(BOUNDARY_HEADER)).toBe('changed')
   })
 
-  test('with no session → 401, no renewal signal', async () => {
+  test('with no session → 401, marked unauthorized, not renew', async () => {
     const response = await callGetFn('getActivityCodesFn', {
       data: [],
       context: { expectedPrincipal: learner },
     })
     expect(response.status).toBe(401)
-    expect(response.headers.get(BOUNDARY_HEADER)).toBeNull()
+    // Every boundary answer is marked; a missing session is `unauthorized`,
+    // never `renew`, and carries no hint when nothing names its origin.
+    expect(response.headers.get(BOUNDARY_HEADER)).toBe('unauthorized')
+    expect(response.headers.get('x-modulus-session-hint')).toBeNull()
   })
 
   test('with malformed arguments → 400', async () => {

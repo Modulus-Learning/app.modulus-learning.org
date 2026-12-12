@@ -200,6 +200,31 @@ describe('OAuth callback', () => {
   })
 })
 
+describe('OAuth callback during a session outage', () => {
+  test.each([
+    ['github', githubCallback, '/sign-in?error=unavailable&source=github'],
+    ['google', googleCallback, '/sign-in?error=unavailable&source=google'],
+  ] as const)(
+    '%s: nothing is linked, created or signed in',
+    async (_provider, callback, location) => {
+      mocks.getCookie.mockReturnValue(encodeOAuthStateCookie(CSRF, true))
+      mocks.getUserSessionState.mockResolvedValue({ status: 'unavailable' })
+
+      const response = await callback(CSRF)
+
+      expect(response.status).toBe(307)
+      expect(
+        new URL(response.headers.get('location') ?? '').pathname +
+          new URL(response.headers.get('location') ?? '').search
+      ).toBe(location)
+      expect(mocks.getCoreCommands).not.toHaveBeenCalled()
+      expect(mocks.signInGithub).not.toHaveBeenCalled()
+      expect(mocks.signInGoogle).not.toHaveBeenCalled()
+      expect(mocks.setCookie).not.toHaveBeenCalled()
+    }
+  )
+})
+
 describe('OAuth callback state check', () => {
   const encodeState = (value: unknown) =>
     encodeURIComponent(Buffer.from(JSON.stringify(value)).toString('base64'))

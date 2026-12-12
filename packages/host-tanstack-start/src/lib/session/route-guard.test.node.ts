@@ -1,17 +1,31 @@
 import { describe, expect, test, vi } from 'vitest'
 
-import { resolveGuardedSession, SessionRenewalUnavailable } from './route-guard'
+import { SESSION_UNAVAILABLE_MESSAGE, SessionUnavailableError } from './replay'
+import {
+  isSessionUnavailable,
+  requireAvailable,
+  resolveGuardedSession,
+  SessionRenewalUnavailable,
+  type SessionSnapshot,
+  sessionSnapshot,
+} from './route-guard'
 import type { RenewalOutcome } from './renewal'
 
 const principal = { domain: 'user' as const, userId: 'u1' }
 const session = { user: { id: 'u1' } }
 
-const run = (
-  snapshots: Array<{ session: typeof session | null; renewable: boolean }>,
-  outcome: RenewalOutcome,
-  isServer = false
-) => {
-  const load = vi.fn(async () => snapshots.shift() ?? { session: null, renewable: false })
+type Snapshot = SessionSnapshot<typeof session>
+const snap = (fields: Partial<Snapshot>): Snapshot => ({
+  session: null,
+  renewable: false,
+  unavailable: false,
+  framed: false,
+  ...fields,
+})
+
+const run = (snapshots: Array<Partial<Snapshot>>, outcome: RenewalOutcome, isServer = false) => {
+  const queue = snapshots.map(snap)
+  const load = vi.fn(async () => queue.shift() ?? snap({}))
   const renew = vi.fn(async () => outcome)
   return {
     load,
@@ -64,5 +78,86 @@ describe('resolveGuardedSession', () => {
     const { decision, renew } = run([{ session: null, renewable: true }], { status: 'transient' })
     await expect(decision).rejects.toBeInstanceOf(SessionRenewalUnavailable)
     expect(renew).toHaveBeenCalledOnce()
+  })
+
+  test.each([true, false])(
+    'an unavailable snapshot throws the retry error, without renewing (isServer: %s)',
+    async (isServer) => {
+      const { decision, renew } = run(
+        [{ unavailable: true, renewable: true }],
+        { status: 'terminal' },
+        isServer
+      )
+      await expect(decision).rejects.toBeInstanceOf(SessionRenewalUnavailable)
+      expect(renew).not.toHaveBeenCalled()
+    }
+  )
+
+  test('an anonymous snapshot carries its hint', async () => {
+    const { decision } = run([{ hint: { origin: 'lti' } }], { status: 'terminal' })
+    expect(await decision).toEqual({ kind: 'anonymous', hint: { origin: 'lti' } })
+  })
+
+  test("a terminal renewal during client navigation returns the renewal's hint, not the snapshot's", async () => {
+    const { decision, load } = run([{ renewable: true, hint: { origin: 'lti' } }], {
+      status: 'terminal',
+      hint: { origin: 'other', cause: 'replay' },
+    })
+    expect(await decision).toEqual({
+      kind: 'anonymous',
+      hint: { origin: 'other', cause: 'replay' },
+    })
+    expect(load).toHaveBeenCalledOnce()
+  })
+
+  test('an outage reported by the reload after a renewal throws the retry error', async () => {
+    const { decision } = run([{ renewable: true }, { unavailable: true }], {
+      status: 'renewed',
+      principal,
+    })
+    await expect(decision).rejects.toBeInstanceOf(SessionRenewalUnavailable)
+  })
+})
+
+describe('sessionSnapshot', () => {
+  test('presents each state to a layout', () => {
+    const valid = { status: 'valid' as const, session, expiresAtMs: 1, sessionVersion: 2 }
+    expect(sessionSnapshot(valid, true)).toEqual(snap({ session, framed: true }))
+    expect(sessionSnapshot({ status: 'renewable' }, false)).toEqual(snap({ renewable: true }))
+    expect(sessionSnapshot({ status: 'anonymous', hint: { origin: 'lti' } }, false)).toEqual(
+      snap({ hint: { origin: 'lti' } })
+    )
+    expect(sessionSnapshot({ status: 'anonymous' }, false)).toEqual(snap({}))
+    expect(sessionSnapshot({ status: 'unavailable' }, false)).toEqual(snap({ unavailable: true }))
+  })
+})
+
+describe('requireAvailable', () => {
+  test('passes an available snapshot through and throws SessionUnavailableError otherwise', () => {
+    expect(requireAvailable(snap({ session }))).toEqual(snap({ session }))
+    expect(() => requireAvailable(snap({ unavailable: true }))).toThrow(SessionUnavailableError)
+  })
+})
+
+describe('isSessionUnavailable', () => {
+  // Start's ShallowErrorPlugin turns a server-side error into `new Error(message)`.
+  const shallow = (error: Error) => new Error(error.message)
+
+  test('recognises both errors by class, and after Start reduced them to their message', () => {
+    for (const error of [
+      new SessionUnavailableError(),
+      new SessionRenewalUnavailable('user'),
+      new SessionRenewalUnavailable('admin'),
+    ]) {
+      expect(isSessionUnavailable(error)).toBe(true)
+      expect(isSessionUnavailable(shallow(error))).toBe(true)
+    }
+    expect(new SessionUnavailableError().message).toBe(SESSION_UNAVAILABLE_MESSAGE)
+  })
+
+  test('nothing else is a session outage', () => {
+    expect(isSessionUnavailable(new Error('Unauthenticated'))).toBe(false)
+    expect(isSessionUnavailable(new Response(null, { status: 503 }))).toBe(false)
+    expect(isSessionUnavailable(undefined)).toBe(false)
   })
 })

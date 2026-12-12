@@ -1,6 +1,7 @@
-import { BOUNDARY_HEADER } from './boundary'
+import { BOUNDARY_HEADER, hintFromResponse } from './boundary'
 import { type Principal, samePrincipal } from './principal'
 import type { RenewalOutcome } from './renewal'
+import type { SessionHint } from './state'
 
 /**
  * The client half of the renewal boundary (spec: Authentication And Sessions,
@@ -13,6 +14,10 @@ import type { RenewalOutcome } from './renewal'
  *  - the renewed principal equals the call's expected principal;
  *  - the body can be sent again;
  *  - no replay has happened yet for this call.
+ *
+ * A marked `unauthorized` throws `SessionEndedError` with the response's
+ * hint; a marked `unavailable` throws `SessionUnavailableError` and renews
+ * nothing. Neither touches a cookie.
  *
  * Every other outcome is returned or thrown untouched — a handler error, a
  * 4xx/5xx without the signal, a network error, timeout or abort. In those the
@@ -35,13 +40,48 @@ export class SessionRenewedRetryError extends Error {
 
 export class SessionEndedError extends Error {
   readonly code = 'ERR_SESSION_ENDED'
-  constructor(readonly outcome: 'terminal' | 'transient') {
+  constructor(
+    readonly outcome: 'terminal' | 'transient',
+    readonly hint?: SessionHint
+  ) {
     super(
       outcome === 'terminal'
         ? 'Your session has ended. Please sign in again.'
         : 'Your session could not be renewed. Please try again.'
     )
   }
+}
+
+/**
+ * The message of `SessionUnavailableError`. Start's serializer keeps only an
+ * error's message when it crosses from server to client (its
+ * `ShallowErrorPlugin`), so the retry view recognises the error by this
+ * message as well as by class: see `isSessionUnavailable` in `./route-guard`.
+ */
+export const SESSION_UNAVAILABLE_MESSAGE =
+  'Your session could not be checked just now. Please try again.'
+
+/**
+ * The session service couldn't answer (an outage). Retryable; it leaves
+ * cookies alone and never means the user was signed out.
+ */
+export class SessionUnavailableError extends Error {
+  readonly code = 'ERR_SESSION_UNAVAILABLE'
+  constructor() {
+    super(SESSION_UNAVAILABLE_MESSAGE)
+    this.name = 'SessionUnavailableError'
+  }
+}
+
+/** Throws for the marked responses that end the call: `changed`, `unauthorized`, `unavailable`. */
+const throwIfMarked = (response: Response, flagChanged: () => void): void => {
+  const signal = response.headers.get(BOUNDARY_HEADER)
+  if (signal === 'changed') {
+    flagChanged()
+    throw new SessionChangedError()
+  }
+  if (signal === 'unauthorized') throw new SessionEndedError('terminal', hintFromResponse(response))
+  if (signal === 'unavailable') throw new SessionUnavailableError()
 }
 
 export interface ReplayDeps {
@@ -58,18 +98,12 @@ export interface ReplayDeps {
 
 export const sendWithRenewal = async (deps: ReplayDeps): Promise<Response> => {
   const response = await deps.send()
-  const signal = response.headers.get(BOUNDARY_HEADER)
-
-  if (signal === 'changed') {
-    deps.flagChanged()
-    throw new SessionChangedError()
-  }
-  if (signal !== 'renew') return response
+  throwIfMarked(response, deps.flagChanged)
+  if (response.headers.get(BOUNDARY_HEADER) !== 'renew') return response
 
   const outcome = await deps.renew()
-  if (!('principal' in outcome)) {
-    throw new SessionEndedError(outcome.status)
-  }
+  if (outcome.status === 'terminal') throw new SessionEndedError('terminal', outcome.hint)
+  if (outcome.status === 'transient') throw new SessionEndedError('transient')
   if (!samePrincipal(outcome.principal, deps.expected)) {
     deps.flagChanged()
     throw new SessionChangedError()
@@ -77,10 +111,7 @@ export const sendWithRenewal = async (deps: ReplayDeps): Promise<Response> => {
   if (!deps.reusable) throw new SessionRenewedRetryError()
 
   const replayed = await deps.send()
-  if (replayed.headers.get(BOUNDARY_HEADER) === 'changed') {
-    deps.flagChanged()
-    throw new SessionChangedError()
-  }
+  throwIfMarked(replayed, deps.flagChanged)
   // A second `renew` signal is not chased: at most one replay per call.
   return replayed
 }

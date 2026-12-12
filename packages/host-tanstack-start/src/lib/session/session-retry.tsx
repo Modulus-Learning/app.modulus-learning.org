@@ -1,6 +1,6 @@
 import { ErrorComponent, type ErrorComponentProps, useRouter } from '@tanstack/react-router'
 
-import { SessionRenewalUnavailable } from '@/lib/session/route-guard'
+import { isSessionUnavailable } from '@/lib/session/route-guard'
 
 /** The manual-retry state for a transient renewal failure (no automatic retry). */
 export function SessionRetryView({ onRetry }: { onRetry: () => void }) {
@@ -16,13 +16,15 @@ export function SessionRetryView({ onRetry }: { onRetry: () => void }) {
 }
 
 /**
- * `errorComponent` for the protected layouts: a transient renewal failure
- * renders the retry state, and "Try again" re-runs the guard once. Any other
- * error renders the router's default error view.
+ * `errorComponent` for the layouts that read a session: a transient renewal
+ * failure or a session outage (`SessionRenewalUnavailable`,
+ * `SessionUnavailableError`, or either one after Start reduced it to its
+ * message) renders the retry state, and "Try again" re-runs the loaders once.
+ * Any other error renders the router's default error view.
  */
 export function SessionGuardError({ error, reset }: ErrorComponentProps) {
   const router = useRouter()
-  if (error instanceof SessionRenewalUnavailable) {
+  if (isSessionUnavailable(error)) {
     return (
       <SessionRetryView
         onRetry={() => {

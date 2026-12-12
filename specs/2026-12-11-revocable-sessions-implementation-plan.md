@@ -950,6 +950,8 @@ middleware, handles `unavailable` explicitly:
 | `modules/app/activity/activity-launch-view-fn.ts` (Finding 13) | let it propagate. The launch route shows retry, not `needs_user` |
 | `lib/server-fn-guards.ts` `requireSession` (no production callers, Finding 12) | the boundary's marked 503 |
 | the ~60 `*.server.ts` files importing the getters from `@/core-adapter` | unchanged. They sit behind `appSessionMiddleware` / `adminSessionMiddleware`, whose `enforceSession` answers first |
+| `routes/$lng/_auth/route.route.tsx`, `routes/$lng/_admin/admin/_authed/route.route.tsx`, `routes/$lng/_forms/start-activity/$.route.tsx`, `routes/lti/deep-link.route.tsx` (found by the re-grep; load the snapshot through `resolveGuardedSession`) | `SessionRenewalUnavailable` from `resolveGuardedSession`; each already renders `SessionGuardError` |
+| `modules/app/session/renew.server.ts`, `modules/admin/session/renew.server.ts` (found by the re-grep; read the state directly) | `renewSession` answers `transient`, so nothing is refreshed and no cookie is written |
 
 - [ ] Before committing, grep again for `getUserSessionState`,
   `getAdminSessionState`, `getCoreUserRequestContext`,

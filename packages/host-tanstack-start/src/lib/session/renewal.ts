@@ -1,6 +1,6 @@
+import { type SessionHint, type SessionState, toSessionHint } from './state'
 import type { CookieWrite } from './cookies'
 import type { Principal } from './principal'
-import type { SessionState } from './state'
 
 /**
  * Explicit session renewal (spec: Authentication And Sessions, item 2). Pure
@@ -12,19 +12,27 @@ import type { SessionState } from './state'
  * - Only a `renewable` session (expired access, refresh cookie present) is
  *   refreshed; an access token that fails verification for any other reason is
  *   never papered over.
- * - A refused refresh is `terminal` (the user must sign in again); anything
- *   else that goes wrong is `transient` (worth a manual retry).
+ * - A refused refresh is `terminal` (the user must sign in again), with a
+ *   hint built from core's refusal details; anything else that goes wrong is
+ *   `transient` (worth a manual retry).
+ * - An `unavailable` state is `transient`: an outage is never a sign-out.
+ *   An `anonymous` state is `terminal`, carrying that state's hint.
  * - Renewal writes cookies only on success. It never deletes them: a delayed
  *   failure must not erase cookies a concurrent sign-in has just installed.
  */
 
 export type RenewalOutcome =
   | { status: 'unchanged' | 'renewed'; principal: Principal }
-  | { status: 'terminal' | 'transient' }
+  | { status: 'terminal'; hint?: SessionHint }
+  | { status: 'transient' }
 
-type RefreshResult<TSession> =
+/**
+ * Core's refresh result. A refusal's `details` are `{ origin?, cause? }`
+ * (plan Decision 7); they are read defensively, as `unknown`.
+ */
+export type RefreshResult<TSession> =
   | { ok: true; data: { tokens: unknown; session: TSession } }
-  | { ok: false; error: { code: string } }
+  | { ok: false; error: { code: string; details?: unknown } }
 
 export interface RenewalDeps<TSession> {
   state: SessionState<TSession>
@@ -45,9 +53,12 @@ export const renewSession = async <TSession>(
   if (state.status === 'valid') {
     return { status: 'unchanged', principal: deps.principalOf(state.session) }
   }
-  if (state.status !== 'renewable' || deps.refreshToken == null) {
-    return { status: 'terminal' }
+  // Checked before the rule below, which would otherwise make an outage a sign-out.
+  if (state.status === 'unavailable') return { status: 'transient' }
+  if (state.status === 'anonymous') {
+    return state.hint == null ? { status: 'terminal' } : { status: 'terminal', hint: state.hint }
   }
+  if (deps.refreshToken == null) return { status: 'terminal' }
 
   let result: RefreshResult<TSession>
   try {
@@ -57,7 +68,9 @@ export const renewSession = async <TSession>(
   }
 
   if (!result.ok) {
-    return { status: TERMINAL_CODES.has(result.error.code) ? 'terminal' : 'transient' }
+    return TERMINAL_CODES.has(result.error.code)
+      ? { status: 'terminal', hint: toSessionHint(result.error.details) }
+      : { status: 'transient' }
   }
 
   for (const write of deps.cookieWrites(result.data.tokens)) deps.writeCookie(write)

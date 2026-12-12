@@ -149,6 +149,11 @@ const completeSignIn = async (
   rememberMe: boolean
 ): Promise<Response> => {
   const state = await getUserSessionState()
+  // An outage stops here: reading it as "signed out" would turn an account
+  // link into an ordinary sign-in. Nothing is linked, created or signed in.
+  if (state.status === 'unavailable') {
+    return redirectTo(request, `${source}?error=unavailable&source=${provider}`)
+  }
   const currentUserId = state.status === 'valid' ? state.session.user.id : undefined
   const core = await getCoreCommands()
   const ctx = getCoreRequestContext()

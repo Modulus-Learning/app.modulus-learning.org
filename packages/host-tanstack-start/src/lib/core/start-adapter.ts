@@ -11,6 +11,7 @@ import type {
 import { currentRequestId } from '@/lib/request-scope'
 import { getServerLogger } from '@/lib/server-logger'
 import { getAdminSessionState, getUserSessionState } from '@/lib/session/context'
+import { SessionUnavailableError } from '@/lib/session/replay'
 import * as shared from './instance'
 
 /**
@@ -24,17 +25,24 @@ export const getCoreCommands = (): Promise<CoreCommands> =>
 
 export const getCoreRequestContext = (): RequestContext => ({ requestId: currentRequestId() })
 
-/** The user context, or undefined unless the access cookie verifies now. */
+/**
+ * The user context, or undefined unless the session is live now. Throws
+ * `SessionUnavailableError` when the session couldn't be checked: an outage is
+ * never "signed out". Gated server functions never see that, because
+ * `enforceSession` has already answered with the marked 503.
+ */
 export const getCoreUserRequestContext = async (): Promise<UserRequestContext | undefined> => {
   const state = await getUserSessionState()
+  if (state.status === 'unavailable') throw new SessionUnavailableError()
   if (state.status === 'valid') {
     return shared.toUserRequestContext(state.session, currentRequestId())
   }
 }
 
-/** The admin context, or undefined unless the access cookie verifies now. */
+/** The admin context, as `getCoreUserRequestContext` is for the learner. */
 export const getCoreAdminRequestContext = async (): Promise<AdminRequestContext | undefined> => {
   const state = await getAdminSessionState()
+  if (state.status === 'unavailable') throw new SessionUnavailableError()
   if (state.status === 'valid') {
     return shared.toAdminRequestContext(state.session, currentRequestId())
   }

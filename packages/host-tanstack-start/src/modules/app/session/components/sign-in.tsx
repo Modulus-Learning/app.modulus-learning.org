@@ -120,7 +120,12 @@ export function SignIn({
             {t('Sign Up')}
           </LangLink>
         </Card.Description>
-        {oauthError != null && (
+        {oauthError === 'unavailable' && (
+          <Alert intent="warning" className="mb-0">
+            Sign-in is temporarily unavailable. Please try again in a moment.
+          </Alert>
+        )}
+        {oauthError != null && oauthError !== 'unavailable' && (
           <Alert intent="danger" className="mb-0">
             An error occurred while attempting authentication.
           </Alert>

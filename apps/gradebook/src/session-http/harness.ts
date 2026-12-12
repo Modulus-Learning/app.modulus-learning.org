@@ -104,29 +104,53 @@ export const accessToken = async (
     .setIssuer(inject('jwtIssuer'))
     .sign(await fixtureKey())
 
-// The forged tokens carry the session claims (`typ`, `dom`, a random `sid`
-// and, for learners, `origin`), so they parse against core's token schemas.
-// No session row backs them: the host verifies signatures only until access
-// verification reads the session.
-export const learnerToken = (expiresIn?: string | number) =>
-  accessToken(
+// The forged tokens carry the session claims (`typ`, `dom`, `sid` and, for
+// learners, `origin`) and are backed by a live session row inserted for them,
+// so they pass core's access check as a real sign-in's tokens would. The row
+// copies the account's current session version.
+const insertSession = (domain: 'user' | 'admin', origin: string) =>
+  withDatabase(async (db) => {
+    const [table, account, accounts, accountId] =
+      domain === 'user'
+        ? ['user_sessions', 'user_id', 'users', LEARNER.id]
+        : ['admin_sessions', 'admin_user_id', 'admin_users', ADMIN.id]
+    const sid = randomUUID()
+    const { rows } = await db.query(
+      `INSERT INTO ${table} (id, ${account}, origin, remember_me, session_version, expires_at, refresh_expires_at)
+       SELECT $1, id, $2, false, session_version, now() + interval '1 day', now() + interval '1 day'
+       FROM ${accounts} WHERE id = $3
+       RETURNING id`,
+      [sid, origin, accountId]
+    )
+    if (rows.length !== 1) throw new Error(`insertSession: no ${domain} account ${accountId}`)
+    return sid
+  })
+
+/** A learner access token and the live session row behind it. */
+export const learnerSession = async (expiresIn?: string | number) => {
+  const sid = await insertSession('user', 'password')
+  const token = await accessToken(
     {
       typ: 'access',
       dom: 'user',
-      sid: randomUUID(),
+      sid,
       origin: 'password',
       user: { id: LEARNER.id, full_name: LEARNER.fullName },
       abilities: LEARNER_ABILITIES,
     },
     expiresIn
   )
+  return { token, sid }
+}
 
-export const adminToken = (expiresIn?: string | number) =>
-  accessToken(
+/** An admin access token and the live session row behind it. */
+export const adminSession = async (expiresIn?: string | number) => {
+  const sid = await insertSession('admin', 'password')
+  const token = await accessToken(
     {
       typ: 'access',
       dom: 'admin',
-      sid: randomUUID(),
+      sid,
       user: {
         id: ADMIN.id,
         given_name: ADMIN.givenName,
@@ -138,13 +162,51 @@ export const adminToken = (expiresIn?: string | number) =>
     },
     expiresIn
   )
+  return { token, sid }
+}
+
+export const learnerToken = async (expiresIn?: string | number) =>
+  (await learnerSession(expiresIn)).token
+
+export const adminToken = async (expiresIn?: string | number) =>
+  (await adminSession(expiresIn)).token
+
+/**
+ * Ends a session row as sign-out does (either domain). Stands in for sign-out
+ * until it ends the row itself (plan Phase 9).
+ */
+export const endSessionRow = (sid: string) =>
+  withDatabase(async (db) => {
+    for (const table of ['user_sessions', 'admin_sessions']) {
+      await db.query(
+        `UPDATE ${table} SET ended_at = now(), end_reason = 'sign_out' WHERE id = $1 AND ended_at IS NULL`,
+        [sid]
+      )
+    }
+  })
+
+/** Advances an account's session version, ending every session it has. */
+export const bumpSessionVersion = (accountId: string) =>
+  withDatabase(async (db) => {
+    for (const table of ['users', 'admin_users']) {
+      await db.query(`UPDATE ${table} SET session_version = session_version + 1 WHERE id = $1`, [
+        accountId,
+      ])
+    }
+  })
+
+/** The `sid` claim of an access token (unverified: tests read their own tokens). */
+export const sidOf = (token: string): string =>
+  JSON.parse(Buffer.from(token.split('.')[1] as string, 'base64url').toString()).sid
 
 /**
  * A server function's opaque id, read from the built server bundle by the
  * variable Start generates for it (`<name>_createServerFn_handler`). Throws if
- * the name is missing or ambiguous, so a renamed function fails loudly.
+ * the name is missing or ambiguous, so a renamed function fails loudly. Two
+ * modules can share a name (the learner and admin `changePasswordFn`): `gate`
+ * keeps only the bundle file whose function starts with that middleware.
  */
-export const serverFnId = (name: string): string => {
+export const serverFnId = (name: string, gate?: string): string => {
   const pattern = new RegExp(
     `var ${name}_createServerFn_handler = createServerRpc\\(\\{\\s*id: "([0-9a-f]+)"`,
     'g'
@@ -155,8 +217,9 @@ export const serverFnId = (name: string): string => {
       const path = join(dir, entry.name)
       if (entry.isDirectory()) walk(path)
       else if (entry.name.endsWith('.mjs')) {
-        for (const match of readFileSync(path, 'utf8').matchAll(pattern))
-          ids.add(match[1] as string)
+        const source = readFileSync(path, 'utf8')
+        if (gate != null && !source.includes(`.middleware([${gate}`)) continue
+        for (const match of source.matchAll(pattern)) ids.add(match[1] as string)
       }
     }
   }
@@ -210,10 +273,11 @@ export const callFormFn = async (
   name: string,
   form: FormData,
   context: Record<string, unknown> | undefined,
-  cookie?: string
+  cookie?: string,
+  gate?: string
 ) => {
   if (context) form.set('__TSS_CONTEXT', await serialise(context))
-  return request(`/_serverFn/${serverFnId(name)}`, {
+  return request(`/_serverFn/${serverFnId(name, gate)}`, {
     method: 'POST',
     headers: serverFnHeaders(cookie),
     body: form,

@@ -50,7 +50,12 @@ describe('renewSession', () => {
       refresh,
       writeCookie,
     } = deps({
-      state: { status: 'valid', session: { user: { id: 'u1' } }, expiresAtMs: 1 },
+      state: {
+        status: 'valid',
+        session: { user: { id: 'u1' } },
+        expiresAtMs: 1,
+        sessionVersion: 1,
+      },
     })
     expect(await renewSession(d)).toEqual({
       status: 'unchanged',
@@ -87,8 +92,39 @@ describe('renewSession', () => {
   test('a refused refresh is terminal and writes or deletes no cookie', async () => {
     const { deps: d, refresh, writeCookie } = deps({})
     refresh.mockResolvedValue({ ok: false, error: { code: 'ERR_UNAUTHORIZED' } })
-    expect(await renewSession(d)).toEqual({ status: 'terminal' })
+    expect(await renewSession(d)).toEqual({ status: 'terminal', hint: { origin: 'other' } })
     expect(writeCookie).not.toHaveBeenCalled()
+  })
+
+  test('an unavailable session is transient, without refreshing', async () => {
+    const { deps: d, refresh, writeCookie } = deps({ state: { status: 'unavailable' } })
+    expect(await renewSession(d)).toEqual({ status: 'transient' })
+    expect(refresh).not.toHaveBeenCalled()
+    expect(writeCookie).not.toHaveBeenCalled()
+  })
+
+  test('an anonymous state with a hint is terminal with that hint', async () => {
+    const { deps: d, refresh } = deps({
+      state: { status: 'anonymous', hint: { origin: 'lti' } },
+    })
+    expect(await renewSession(d)).toEqual({ status: 'terminal', hint: { origin: 'lti' } })
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    ['a learner lti refusal', { origin: 'lti' }, { origin: 'lti' }],
+    ['a learner password refusal', { origin: 'password' }, { origin: 'other' }],
+    [
+      'a learner lti replay',
+      { origin: 'lti', cause: 'replay' },
+      { origin: 'lti', cause: 'replay' },
+    ],
+    ['an admin replay (no origin)', { cause: 'replay' }, { origin: 'other', cause: 'replay' }],
+    ['a refusal without details', undefined, { origin: 'other' }],
+  ])('%s gives the collapsed hint', async (_label, details, hint) => {
+    const { deps: d, refresh } = deps({})
+    refresh.mockResolvedValue({ ok: false, error: { code: 'ERR_UNAUTHORIZED', details } })
+    expect(await renewSession(d)).toEqual({ status: 'terminal', hint })
   })
 
   test.each([

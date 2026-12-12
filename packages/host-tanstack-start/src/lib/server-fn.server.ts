@@ -21,8 +21,9 @@ export const enforceSurface = (surface: Surface): void => {
 }
 
 /**
- * Verifies the session before the handler. Throws `renew` / `changed` / 401
- * Responses without running it; otherwise returns the verified session.
+ * Verifies the session before the handler. Throws a marked `renew` /
+ * `changed` / `unauthorized` / `unavailable` Response without running it;
+ * otherwise returns the verified session.
  */
 export const enforceSession = async (
   domain: SessionDomain,
@@ -35,7 +36,12 @@ export const enforceSession = async (
     expected,
     requiresExpected: requiresExpectedPrincipal(getRequestScope()?.log.handlerType),
   })
-  if (decision.action !== 'continue') throw boundaryResponse(decision.action)
+  if (decision.action !== 'continue') {
+    throw boundaryResponse(
+      decision.action,
+      decision.action === 'unauthorized' ? decision.hint : undefined
+    )
+  }
   return { session: decision.session, principal: decision.principal }
 }
 

@@ -2,8 +2,10 @@ import { createFileRoute, Outlet } from '@tanstack/react-router'
 
 import { ScrollToTop } from '@infonomic/uikit/react'
 import { pageHead } from '@modulus-learning/host-tanstack-start/lib/head'
+import { requireAvailable } from '@modulus-learning/host-tanstack-start/lib/session/route-guard'
 import { SessionIdentity } from '@modulus-learning/host-tanstack-start/lib/session/session-identity'
 import { SessionRecovery } from '@modulus-learning/host-tanstack-start/lib/session/session-recovery'
+import { SessionGuardError } from '@modulus-learning/host-tanstack-start/lib/session/session-retry'
 import { UserSessionProvider } from '@modulus-learning/host-tanstack-start/modules/app/session/provider'
 import { getUserSessionFn } from '@modulus-learning/host-tanstack-start/modules/app/session/session-state'
 import { AppBarFront } from '@modulus-learning/host-tanstack-start/ui/components/app-bar-front/index'
@@ -17,7 +19,9 @@ import { SiteFooter } from '@modulus-learning/host-tanstack-start/ui/components/
  */
 export const Route = createFileRoute('/$lng/_public')({
   staticData: { themeContext: 'public' },
-  loader: () => getUserSessionFn(),
+  // An outage shows the retry view, never signed-out identity.
+  loader: async () => requireAvailable(await getUserSessionFn()),
+  errorComponent: SessionGuardError,
   head: ({ matches }) => pageHead({}, matches),
   component: PublicLayout,
   notFoundComponent: () => (

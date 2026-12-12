@@ -36,7 +36,9 @@ const session = { user: { id: 'u1' } }
 const setup = (renewals: RenewalOutcome[]) => {
   let signedIn = false
   const load = vi.fn(async () =>
-    signedIn ? { session, renewable: false } : { session: null, renewable: true }
+    signedIn
+      ? { session, renewable: false, unavailable: false, framed: false }
+      : { session: null, renewable: true, unavailable: false, framed: false }
   )
   const renew = vi.fn(async () => {
     const outcome = renewals.shift() ?? { status: 'terminal' as const }
