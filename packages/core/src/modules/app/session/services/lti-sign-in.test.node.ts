@@ -29,6 +29,7 @@ const userRecord = (overrides: Partial<UserRecord> = {}): UserRecord =>
     lti_sub: null,
     is_enabled: true,
     remember_me: false,
+    session_version: 1,
     ...overrides,
   }) as UserRecord
 
@@ -40,6 +41,11 @@ type World = {
   linkLost?: boolean
   /** After a lost creation race, the row the second lookup finds. */
   afterRace?: UserRecord
+  /**
+   * The session version on the rows linkLtiIdentity and updateUser return, as
+   * if an unlink committed between resolution and bookkeeping.
+   */
+  laterVersion?: number
 }
 
 const createService = (world: World) => {
@@ -76,11 +82,21 @@ const createService = (world: World) => {
       linkLtiIdentity: async (user_id: string, lti_iss: string, lti_sub: string) => {
         calls.links.push({ user_id, lti_iss, lti_sub })
         if (world.linkLost) return undefined
-        return { ...(world.byEmail as UserRecord), lti_iss, lti_sub }
+        const row = world.byEmail as UserRecord
+        return {
+          ...row,
+          lti_iss,
+          lti_sub,
+          session_version: world.laterVersion ?? row.session_version,
+        }
       },
       updateUser: async (user: UserRecord, update: Partial<UserInsert>) => {
         calls.updates.push(update)
-        return { ...user, ...update } as UserRecord
+        return {
+          ...user,
+          ...update,
+          session_version: world.laterVersion ?? user.session_version,
+        } as UserRecord
       },
       addUserToRoles: async (user_id: string, role_ids: string[]) => {
         calls.rolesAdded.push({ user_id, role_ids })
@@ -212,5 +228,59 @@ describe('LtiSignInService.signInLti', () => {
     await assert.rejects(service.signInLti(credentials, false))
     assert.deepEqual(calls.logins, [{ outcome: 'failed_disabled', user_id: disabled.id }])
     assert.deepEqual(calls.updates, [])
+  })
+
+  describe('the session it asks for', () => {
+    it('carries the version the identity lookup saw, not one a later write returned', async () => {
+      const linked = userRecord({ lti_iss: ISSUER, lti_sub: 'canvas-sub-1', session_version: 4 })
+      const { service } = createService({ byLtiId: linked, laterVersion: 9 })
+
+      const result = await service.signInLti(credentials, false)
+
+      assert.deepEqual(result, {
+        user: { id: linked.id, full_name: 'Existing User' },
+        session_version: 4,
+        origin: 'lti',
+        remember_me: false,
+        lti: { iss: ISSUER, sub: 'canvas-sub-1' },
+      })
+    })
+
+    it('on the first-link path, carries the version the email lookup saw', async () => {
+      const byEmail = userRecord({ session_version: 2 })
+      const { service, calls } = createService({ byEmail, laterVersion: 7 })
+
+      const result = await service.signInLti(credentials, false)
+
+      assert.equal(calls.links.length, 1)
+      assert.equal(result.session_version, 2)
+      assert.deepEqual(result.lti, { iss: ISSUER, sub: 'canvas-sub-1' })
+    })
+
+    it("for a created account, carries the inserted row's version", async () => {
+      const { service, calls } = createService({})
+
+      const result = await service.signInLti(credentials, false)
+
+      assert.equal(calls.created.length, 1)
+      assert.equal(result.session_version, 1)
+    })
+
+    it("after a lost creation race, carries the adopted row's version", async () => {
+      const afterRace = userRecord({ lti_iss: ISSUER, lti_sub: 'canvas-sub-1', session_version: 5 })
+      const { service } = createService({ createReturns: 'absent', afterRace, laterVersion: 8 })
+
+      const result = await service.signInLti(credentials, false)
+
+      assert.equal(result.user.id, afterRace.id)
+      assert.equal(result.session_version, 5)
+    })
+
+    it('is never persistent, whatever users.remember_me says', async () => {
+      const linked = userRecord({ lti_iss: ISSUER, lti_sub: 'canvas-sub-1', remember_me: true })
+      const { service } = createService({ byLtiId: linked })
+
+      assert.equal((await service.signInLti(credentials, false)).remember_me, false)
+    })
   })
 })

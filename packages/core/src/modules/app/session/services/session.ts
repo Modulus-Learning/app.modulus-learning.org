@@ -10,10 +10,10 @@ import { SessionRefresher } from '@/lib/sessions/refresher.js'
 import { SessionRevoker } from '@/lib/sessions/revoker.js'
 import { SessionVerifier } from '@/lib/sessions/verifier.js'
 import {
-  type SessionAccessTokenPayload,
-  type SessionRefreshTokenPayload,
-  sessionAccessTokenPayloadSchema,
-  sessionRefreshTokenPayloadSchema,
+  type AccessTokenPayload,
+  accessTokenPayloadSchema,
+  type RefreshTokenPayload,
+  refreshTokenPayloadSchema,
 } from '../schemas.js'
 import type { Config } from '@/config.js'
 import type { JWTSigner, JWTVerifier } from '@/lib/jwt/services.js'
@@ -30,26 +30,24 @@ import type {
 import type { UserLockedAccount, UserSessionStore } from '../repository/index.js'
 
 const eitherTokenSchema = z.discriminatedUnion('typ', [
-  sessionAccessTokenPayloadSchema,
-  sessionRefreshTokenPayloadSchema,
+  accessTokenPayloadSchema,
+  refreshTokenPayloadSchema,
 ])
 
-const refreshClaims = (p: SessionRefreshTokenPayload): RefreshClaims => ({
+const refreshClaims = (p: RefreshTokenPayload): RefreshClaims => ({
   sid: p.sid,
   gen: p.gen,
   accountId: p.user_id,
   origin: p.origin,
 })
 
-const accessClaims = (p: SessionAccessTokenPayload): TokenClaims => ({
+const accessClaims = (p: AccessTokenPayload): TokenClaims => ({
   sid: p.sid,
   accountId: p.user.id,
   origin: p.origin,
 })
 
-export class UserSessionBinding
-  implements SessionBinding<UserLockedAccount, SessionAccessTokenPayload>
-{
+export class UserSessionBinding implements SessionBinding<UserLockedAccount, AccessTokenPayload> {
   readonly domain = 'user' as const
   readonly store: UserSessionStore
   private readonly config: Config
@@ -73,15 +71,15 @@ export class UserSessionBinding
   }
 
   async verifyRefresh(token: string): Promise<VerifiedToken<RefreshClaims>> {
-    const result = await this.jwtVerify.verify(token, sessionRefreshTokenPayloadSchema)
+    const result = await this.jwtVerify.verify(token, refreshTokenPayloadSchema)
     if (result.status === 'valid' || result.status === 'expired') {
       return { status: result.status, claims: refreshClaims(result.payload) }
     }
     return { status: 'invalid' }
   }
 
-  async verifyAccess(token: string): Promise<VerifiedAccessToken<SessionAccessTokenPayload>> {
-    const result = await this.jwtVerify.verify(token, sessionAccessTokenPayloadSchema)
+  async verifyAccess(token: string): Promise<VerifiedAccessToken<AccessTokenPayload>> {
+    const result = await this.jwtVerify.verify(token, accessTokenPayloadSchema)
     if (result.status === 'valid') {
       return {
         status: 'valid',
@@ -112,8 +110,8 @@ export class UserSessionBinding
     account,
     session,
     abilities,
-  }: SigningInput<UserLockedAccount>): Promise<SignedPair<SessionAccessTokenPayload>> {
-    const payload: SessionAccessTokenPayload = {
+  }: SigningInput<UserLockedAccount>): Promise<SignedPair<AccessTokenPayload>> {
+    const payload: AccessTokenPayload = {
       typ: 'access',
       dom: 'user',
       sid: session.id,
@@ -121,7 +119,7 @@ export class UserSessionBinding
       user: { id: account.id, full_name: account.full_name ?? undefined },
       abilities,
     }
-    const refreshPayload: SessionRefreshTokenPayload = {
+    const refreshPayload: RefreshTokenPayload = {
       typ: 'refresh',
       dom: 'user',
       sid: session.id,
@@ -142,22 +140,10 @@ export class UserSessionBinding
   }
 }
 
-export class UserSessionIssuer extends SessionIssuer<
-  UserLockedAccount,
-  SessionAccessTokenPayload
-> {}
+export class UserSessionIssuer extends SessionIssuer<UserLockedAccount, AccessTokenPayload> {}
 
-export class UserSessionRefresher extends SessionRefresher<
-  UserLockedAccount,
-  SessionAccessTokenPayload
-> {}
+export class UserSessionRefresher extends SessionRefresher<UserLockedAccount, AccessTokenPayload> {}
 
-export class UserSessionRevoker extends SessionRevoker<
-  UserLockedAccount,
-  SessionAccessTokenPayload
-> {}
+export class UserSessionRevoker extends SessionRevoker<UserLockedAccount, AccessTokenPayload> {}
 
-export class UserSessionVerifier extends SessionVerifier<
-  UserLockedAccount,
-  SessionAccessTokenPayload
-> {}
+export class UserSessionVerifier extends SessionVerifier<UserLockedAccount, AccessTokenPayload> {}

@@ -49,7 +49,7 @@ import type {
   PlatformRecord,
 } from '@/modules/app/lti/repository/index.js'
 import type { LtiSignInService } from '@/modules/app/session/services/lti-sign-in.js'
-import type { TokenIssuer } from '@/modules/app/session/services/token-issuer.js'
+import type { UserSessionIssuer } from '@/modules/app/session/services/session.js'
 
 const ISSUER = 'https://canvas.characterisation.test'
 const ACTIVITY_URL = 'https://activities.characterisation.test/activity'
@@ -126,10 +126,16 @@ describe('LTI launch characterisation', () => {
           signInLti: async (_launch: unknown, asInstructor: boolean) => {
             calls.order.push('signInLti')
             calls.asInstructor = asInstructor
-            return { user: { id: uuidv7() }, abilities: [], remember_me: false }
+            return {
+              user: { id: uuidv7() },
+              session_version: 1,
+              origin: 'lti',
+              remember_me: false,
+              lti: { iss: ISSUER, sub: 'characterisation-sub' },
+            }
           },
         } as unknown as LtiSignInService,
-        tokenIssuer: { createTokens: async () => ({}) } as unknown as TokenIssuer,
+        sessionIssuer: { issue: async () => ({ tokens: {} }) } as unknown as UserSessionIssuer,
       },
     })
     return { service, calls }

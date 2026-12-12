@@ -15,6 +15,7 @@ export class AgentTokenIssuer {
     const renew_after = Math.floor(Date.now() / 1000 + this.renewAfterSeconds)
 
     const payload: AccessTokenPayload = {
+      typ: 'agent',
       user: {
         id: user.id,
         full_name: user.full_name ?? undefined,

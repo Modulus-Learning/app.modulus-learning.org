@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
@@ -103,9 +104,17 @@ export const accessToken = async (
     .setIssuer(inject('jwtIssuer'))
     .sign(await fixtureKey())
 
+// The forged tokens carry the session claims (`typ`, `dom`, a random `sid`
+// and, for learners, `origin`), so they parse against core's token schemas.
+// No session row backs them: the host verifies signatures only until access
+// verification reads the session.
 export const learnerToken = (expiresIn?: string | number) =>
   accessToken(
     {
+      typ: 'access',
+      dom: 'user',
+      sid: randomUUID(),
+      origin: 'password',
       user: { id: LEARNER.id, full_name: LEARNER.fullName },
       abilities: LEARNER_ABILITIES,
     },
@@ -115,6 +124,9 @@ export const learnerToken = (expiresIn?: string | number) =>
 export const adminToken = (expiresIn?: string | number) =>
   accessToken(
     {
+      typ: 'access',
+      dom: 'admin',
+      sid: randomUUID(),
       user: {
         id: ADMIN.id,
         given_name: ADMIN.givenName,

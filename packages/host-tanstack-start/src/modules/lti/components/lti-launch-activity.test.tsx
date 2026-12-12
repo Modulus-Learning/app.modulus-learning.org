@@ -21,6 +21,8 @@ vi.mock('@infonomic/uikit/react', () => ({
       : createElement('button', { type: 'button', ...props }, children),
 }))
 
+import type { UserSession } from '@modulus-learning/core'
+
 import { buildActivityLaunchUrl } from '@/modules/app/activity/launch-url'
 import { LtiLaunchActivity } from './lti-launch-activity'
 
@@ -35,8 +37,12 @@ const activityUrl = 'https://content.test/course/lesson/'
 const modulusServerUrl = 'https://modulus.test/base?issuer=value'
 const destination = buildActivityLaunchUrl({ activityUrl, modulusServerUrl, scopeId })
 
-const session = {
-  user: { id: 'user-1', full_name: 'Test Learner' },
+const session: UserSession = {
+  typ: 'access',
+  dom: 'user',
+  sid: '01900000-0000-7000-8000-000000000001',
+  origin: 'lti',
+  user: { id: '01900000-0000-7000-8000-000000000002', full_name: 'Test Learner' },
   abilities: [],
 }
 

@@ -35,8 +35,6 @@ import {
   UserSessionRevoker,
   UserSessionVerifier,
 } from './session/services/session.js'
-import { TokenIssuer } from './session/services/token-issuer.js'
-import { TokenRefreshService } from './session/services/token-refresh.js'
 import { TokenVerifier } from './session/services/token-verifier.js'
 
 const createAccountRegistry = () =>
@@ -58,21 +56,21 @@ const createActivityRegistry = () =>
 
 const createSessionRegistry = () =>
   new Registry()
-    .addClass('tokenIssuer', TokenIssuer)
     .addClass('tokenVerifier', TokenVerifier)
     .addClass('queries', SessionQueries)
     .addClass('mutations', SessionMutations)
-    .addClass('tokenRefreshService', TokenRefreshService)
-    .addClass('githubSignInService', GithubSignInService)
-    .addClass('googleSignInService', GoogleSignInService)
-    .addClass('passwordSignInService', PasswordSignInService)
-    .addClass('ltiSignInService', LtiSignInService)
+    // The session services come before the sign-in services that issue
+    // through them: a registry entry sees only the entries added before it.
     .addClass('sessionStore', UserSessionStore)
     .addClass('sessionBinding', UserSessionBinding)
     .addClass('sessionIssuer', UserSessionIssuer)
     .addClass('sessionRefresher', UserSessionRefresher)
     .addClass('sessionRevoker', UserSessionRevoker)
     .addClass('sessionVerifier', UserSessionVerifier)
+    .addClass('githubSignInService', GithubSignInService)
+    .addClass('googleSignInService', GoogleSignInService)
+    .addClass('passwordSignInService', PasswordSignInService)
+    .addClass('ltiSignInService', LtiSignInService)
     .addClass('commands', UserSessionCommands)
 
 const createRegistrationRegistry = () =>

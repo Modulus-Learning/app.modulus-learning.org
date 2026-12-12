@@ -38,7 +38,7 @@ import type { LtiKeyStore } from '@/lib/lti-keystore.js'
 import type { AgentTokenIssuer } from '@/modules/agent/auth/services/token-issuer.js'
 import type { SignInResult } from '@/modules/app/session/schemas.js'
 import type { LtiSignInService } from '@/modules/app/session/services/lti-sign-in.js'
-import type { TokenIssuer } from '@/modules/app/session/services/token-issuer.js'
+import type { UserSessionIssuer } from '@/modules/app/session/services/session.js'
 
 /**
  * One canonical activity across every flow that resolves an activity URL.
@@ -180,20 +180,24 @@ const makeAgentTokenIssuer = () => {
 const makeSignIn = (userId: string) => {
   const signIn: SignInResult = {
     user: { id: userId, full_name: 'Test Learner' },
-    abilities: [],
+    session_version: 1,
+    origin: 'lti',
     remember_me: false,
+    lti: { iss: 'https://platform.test', sub: 'learner' },
   }
   return {
     ltiSignInService: {
       signInLti: async () => signIn,
     } as unknown as LtiSignInService,
-    tokenIssuer: {
-      createTokens: async () => ({
-        access: { token: 'access-token', expiration_in_ms: 60_000 },
-        refresh: { token: 'refresh-token', expiration_in_ms: 120_000 },
-        remember_me: false,
+    sessionIssuer: {
+      issue: async () => ({
+        tokens: {
+          access: { token: 'access-token', expiration_in_ms: 60_000 },
+          refresh: { token: 'refresh-token', expiration_in_ms: 120_000 },
+          remember_me: false,
+        },
       }),
-    } as unknown as TokenIssuer,
+    } as unknown as UserSessionIssuer,
   }
 }
 

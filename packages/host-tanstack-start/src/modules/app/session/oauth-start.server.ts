@@ -6,6 +6,7 @@ import { google } from 'googleapis'
 
 import { getServerConfig } from '@/config'
 import { getCoreCommands, getCoreUserRequestContext } from '@/lib/core/start-adapter'
+import { encodeOAuthStateCookie } from './oauth-state'
 
 /**
  * Server halves of the OAuth sign-in buttons, ported from the Next actions in
@@ -23,14 +24,22 @@ const stateCookieOptions = () => {
   }
 }
 
-export const githubAuthorizeUrl = (source: string | null, callbackUrl: string | null): string => {
+/**
+ * The Remember me choice rides in the HttpOnly state cookie beside the CSRF
+ * value, never in the URL sent to the provider.
+ */
+export const githubAuthorizeUrl = (
+  source: string | null,
+  callbackUrl: string | null,
+  rememberMe: boolean
+): string => {
   const config = getServerConfig()
   const returnQuery = new URLSearchParams()
   if (source) returnQuery.append('source', source)
   if (callbackUrl) returnQuery.append('callbackUrl', callbackUrl)
 
   const state = randomBytes(16).toString('hex')
-  setCookie('oauth-github-state', state, stateCookieOptions())
+  setCookie('oauth-github-state', encodeOAuthStateCookie(state, rememberMe), stateCookieOptions())
 
   const params = new URLSearchParams({
     client_id: config.oauth.github.client_id,
@@ -41,10 +50,18 @@ export const githubAuthorizeUrl = (source: string | null, callbackUrl: string | 
   return `${config.oauth.github.auth_url}?${params.toString()}`
 }
 
-export const googleAuthorizeUrl = (source: string, callbackUrl: string): string => {
+export const googleAuthorizeUrl = (
+  source: string,
+  callbackUrl: string,
+  rememberMe: boolean
+): string => {
   const config = getServerConfig()
   const csrfToken = randomBytes(16).toString('hex')
-  setCookie('oauth-google-state', csrfToken, stateCookieOptions())
+  setCookie(
+    'oauth-google-state',
+    encodeOAuthStateCookie(csrfToken, rememberMe),
+    stateCookieOptions()
+  )
 
   const oauth2Client = new google.auth.OAuth2({
     client_id: config.oauth.google.client_id,

@@ -56,6 +56,10 @@ export function SignIn({
   )
 
   const [errors, setErrors] = useState<Record<string, string>>()
+  // The Remember me checkbox belongs to the password form, but the OAuth
+  // buttons are separate forms. Each carries the current choice in a hidden
+  // field, so an OAuth session persists only when the user asked for it.
+  const [rememberMe, setRememberMe] = useState(false)
 
   const handleOnSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -178,7 +182,13 @@ export function SignIn({
             </div>
             <div className="flex flex-col items-start sm:flex-row sm:items-center justify-between mb-0 ml-[2px]">
               <div className="flex items-start">
-                <Checkbox label={t('Remember me')} id="remember_me" name="remember_me" />
+                <Checkbox
+                  label={t('Remember me')}
+                  id="remember_me"
+                  name="remember_me"
+                  checked={rememberMe}
+                  onCheckedChange={(checked) => setRememberMe(checked === true)}
+                />
               </div>
               <LangLink
                 lng={lng}
@@ -216,6 +226,7 @@ export function SignIn({
         <div className="flex flex-col gap-4 w-full mb-4">
           <form action={gitHubFormAction} aria-label={t('Sign in with GitHub')}>
             <input type="hidden" name="source" value={source} />
+            <input type="hidden" name="remember_me" value={rememberMe ? 'true' : 'false'} />
             {callback != null && <input type="hidden" name="callbackUrl" value={callback} />}
             <Button
               variant="outlined"
@@ -234,6 +245,7 @@ export function SignIn({
           </form>
           <form action={googleFormAction} aria-label={t('Sign in with Google')}>
             <input type="hidden" name="source" value={source} />
+            <input type="hidden" name="remember_me" value={rememberMe ? 'true' : 'false'} />
             {callback != null && <input type="hidden" name="callbackUrl" value={callback} />}
             <Button
               variant="outlined"

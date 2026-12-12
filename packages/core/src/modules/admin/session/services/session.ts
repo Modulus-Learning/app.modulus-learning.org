@@ -11,10 +11,10 @@ import { SessionRefresher } from '@/lib/sessions/refresher.js'
 import { SessionRevoker } from '@/lib/sessions/revoker.js'
 import { SessionVerifier } from '@/lib/sessions/verifier.js'
 import {
-  type SessionAccessTokenPayload,
-  type SessionRefreshTokenPayload,
-  sessionAccessTokenPayloadSchema,
-  sessionRefreshTokenPayloadSchema,
+  type AccessTokenPayload,
+  accessTokenPayloadSchema,
+  type RefreshTokenPayload,
+  refreshTokenPayloadSchema,
 } from '../schemas.js'
 import type { Config } from '@/config.js'
 import type { JWTSigner, JWTVerifier } from '@/lib/jwt/services.js'
@@ -31,24 +31,22 @@ import type {
 import type { AdminLockedAccount, AdminSessionStore } from '../repository/index.js'
 
 const eitherTokenSchema = z.discriminatedUnion('typ', [
-  sessionAccessTokenPayloadSchema,
-  sessionRefreshTokenPayloadSchema,
+  accessTokenPayloadSchema,
+  refreshTokenPayloadSchema,
 ])
 
-const refreshClaims = (p: SessionRefreshTokenPayload): RefreshClaims => ({
+const refreshClaims = (p: RefreshTokenPayload): RefreshClaims => ({
   sid: p.sid,
   gen: p.gen,
   accountId: p.admin_user_id,
 })
 
-const accessClaims = (p: SessionAccessTokenPayload): TokenClaims => ({
+const accessClaims = (p: AccessTokenPayload): TokenClaims => ({
   sid: p.sid,
   accountId: p.user.id,
 })
 
-export class AdminSessionBinding
-  implements SessionBinding<AdminLockedAccount, SessionAccessTokenPayload>
-{
+export class AdminSessionBinding implements SessionBinding<AdminLockedAccount, AccessTokenPayload> {
   readonly domain = 'admin' as const
   readonly store: AdminSessionStore
   private readonly config: Config
@@ -72,15 +70,15 @@ export class AdminSessionBinding
   }
 
   async verifyRefresh(token: string): Promise<VerifiedToken<RefreshClaims>> {
-    const result = await this.jwtVerify.verify(token, sessionRefreshTokenPayloadSchema)
+    const result = await this.jwtVerify.verify(token, refreshTokenPayloadSchema)
     if (result.status === 'valid' || result.status === 'expired') {
       return { status: result.status, claims: refreshClaims(result.payload) }
     }
     return { status: 'invalid' }
   }
 
-  async verifyAccess(token: string): Promise<VerifiedAccessToken<SessionAccessTokenPayload>> {
-    const result = await this.jwtVerify.verify(token, sessionAccessTokenPayloadSchema)
+  async verifyAccess(token: string): Promise<VerifiedAccessToken<AccessTokenPayload>> {
+    const result = await this.jwtVerify.verify(token, accessTokenPayloadSchema)
     if (result.status === 'valid') {
       return {
         status: 'valid',
@@ -111,8 +109,8 @@ export class AdminSessionBinding
     account,
     session,
     abilities,
-  }: SigningInput<AdminLockedAccount>): Promise<SignedPair<SessionAccessTokenPayload>> {
-    const payload: SessionAccessTokenPayload = {
+  }: SigningInput<AdminLockedAccount>): Promise<SignedPair<AccessTokenPayload>> {
+    const payload: AccessTokenPayload = {
       typ: 'access',
       dom: 'admin',
       sid: session.id,
@@ -125,7 +123,7 @@ export class AdminSessionBinding
       abilities,
       provider: 'admin_session',
     }
-    const refreshPayload: SessionRefreshTokenPayload = {
+    const refreshPayload: RefreshTokenPayload = {
       typ: 'refresh',
       dom: 'admin',
       sid: session.id,
@@ -145,22 +143,13 @@ export class AdminSessionBinding
   }
 }
 
-export class AdminSessionIssuer extends SessionIssuer<
-  AdminLockedAccount,
-  SessionAccessTokenPayload
-> {}
+export class AdminSessionIssuer extends SessionIssuer<AdminLockedAccount, AccessTokenPayload> {}
 
 export class AdminSessionRefresher extends SessionRefresher<
   AdminLockedAccount,
-  SessionAccessTokenPayload
+  AccessTokenPayload
 > {}
 
-export class AdminSessionRevoker extends SessionRevoker<
-  AdminLockedAccount,
-  SessionAccessTokenPayload
-> {}
+export class AdminSessionRevoker extends SessionRevoker<AdminLockedAccount, AccessTokenPayload> {}
 
-export class AdminSessionVerifier extends SessionVerifier<
-  AdminLockedAccount,
-  SessionAccessTokenPayload
-> {}
+export class AdminSessionVerifier extends SessionVerifier<AdminLockedAccount, AccessTokenPayload> {}

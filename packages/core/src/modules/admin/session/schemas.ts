@@ -2,48 +2,11 @@ import { z } from 'zod'
 
 import type { JWTVerificationResult } from '@/lib/jwt/types.js'
 
-export const signInResultSchema = z.strictObject({
-  user: z.strictObject({
-    id: z.string(),
-    given_name: z.string().nullable(),
-    family_name: z.string().nullable(),
-    email: z.string().nullable(),
-  }),
-  abilities: z.string().array(),
-  provider: z.literal('admin_session'),
-  remember_me: z.boolean(),
-})
-
-export type SignInResult = z.infer<typeof signInResultSchema>
+// --- Session tokens ---------------------------------------------------------
+// See the learner schemas in `modules/app/session/schemas.ts` for `typ`, `dom`
+// and why account ids are `z.guid()`.
 
 export const accessTokenPayloadSchema = z.object({
-  user: z.strictObject({
-    id: z.string(),
-    given_name: z.string().nullable(),
-    family_name: z.string().nullable(),
-    email: z.string().nullable(),
-  }),
-  abilities: z.string().array(),
-  provider: z.literal('admin_session'),
-})
-
-export type AccessTokenPayload = z.infer<typeof accessTokenPayloadSchema>
-export type AccessTokenVerificationResult = JWTVerificationResult<AccessTokenPayload>
-
-export const refreshTokenPayloadSchema = z.object({
-  admin_user_id: z.string(),
-})
-
-export type RefreshTokenPayload = z.infer<typeof refreshTokenPayloadSchema>
-export type RefreshTokenVerificationResult = JWTVerificationResult<RefreshTokenPayload>
-
-// --- Revocable sessions -----------------------------------------------------
-// Token claims for session-backed admin tokens. See the learner schemas in
-// `modules/app/session/schemas.ts`. Phase 3 of the revocable-sessions plan
-// replaces the schemas above with these. Account ids are `z.guid()` for the
-// reason given there.
-
-export const sessionAccessTokenPayloadSchema = z.object({
   typ: z.literal('access'),
   dom: z.literal('admin'),
   sid: z.uuid(),
@@ -57,9 +20,10 @@ export const sessionAccessTokenPayloadSchema = z.object({
   provider: z.literal('admin_session'),
 })
 
-export type SessionAccessTokenPayload = z.infer<typeof sessionAccessTokenPayloadSchema>
+export type AccessTokenPayload = z.infer<typeof accessTokenPayloadSchema>
+export type AccessTokenVerificationResult = JWTVerificationResult<AccessTokenPayload>
 
-export const sessionRefreshTokenPayloadSchema = z.object({
+export const refreshTokenPayloadSchema = z.object({
   typ: z.literal('refresh'),
   dom: z.literal('admin'),
   sid: z.uuid(),
@@ -67,7 +31,8 @@ export const sessionRefreshTokenPayloadSchema = z.object({
   admin_user_id: z.guid(),
 })
 
-export type SessionRefreshTokenPayload = z.infer<typeof sessionRefreshTokenPayloadSchema>
+export type RefreshTokenPayload = z.infer<typeof refreshTokenPayloadSchema>
+export type RefreshTokenVerificationResult = JWTVerificationResult<RefreshTokenPayload>
 
 /**
  * The public details of an admin refresh refusal. Admin sessions have no
@@ -88,7 +53,7 @@ export type CheckAccessRequest = z.infer<typeof checkAccessRequestSchema>
 export const checkAccessResultSchema = z.discriminatedUnion('status', [
   z.strictObject({
     status: z.literal('valid'),
-    payload: sessionAccessTokenPayloadSchema,
+    payload: accessTokenPayloadSchema,
     expires_at_ms: z.number(),
     session_version: z.int().positive(),
   }),
@@ -134,6 +99,9 @@ export const passwordCredentialsSchema = z.strictObject({
   password: z.string().min(1, 'password cannot be empty'),
   remember_me: z.boolean().optional().default(false),
   ip_address: z.union([z.ipv4(), z.ipv6()]).optional(),
+  // The admin refresh cookie the browser sent, if any. Its session is ended
+  // as `replaced` when the new one is issued.
+  presentedRefreshToken: z.string().optional(),
 })
 
 export type PasswordCredentials = z.infer<typeof passwordCredentialsSchema>

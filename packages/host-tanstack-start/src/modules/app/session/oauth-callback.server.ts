@@ -10,6 +10,7 @@ import { safeCallbackPath } from '@/lib/safe-redirect'
 import { getServerLogger } from '@/lib/server-logger'
 import { getUserSessionState } from '@/lib/session/context'
 import { sessionCookieWrites, type TokenPair } from '@/lib/session/cookies'
+import { decodeOAuthStateCookie } from './oauth-state'
 
 /**
  * OAuth callback handling for the TanStack Start host, ported from the Next
@@ -109,13 +110,15 @@ const completeSignIn = async (
   provider: Provider,
   tokens: unknown,
   source: string,
-  callbackUrl: string | null
+  callbackUrl: string | null,
+  rememberMe: boolean
 ): Promise<Response> => {
   const state = await getUserSessionState()
   const currentUserId = state.status === 'valid' ? state.session.user.id : undefined
   const core = await getCoreCommands()
   const ctx = getCoreRequestContext()
-  const credentials = { remember_me: true, user_id: currentUserId }
+  // The sign-in form's Remember me choice, carried in the state cookie.
+  const credentials = { remember_me: rememberMe, user_id: currentUserId }
   const result =
     provider === 'github'
       ? await core.app.session.signInGithub(ctx, {
@@ -158,7 +161,7 @@ export const handleGithubCallback = async (request: Request): Promise<Response> 
   const source = searchParams.get('source') ?? '/'
   const callbackUrl = searchParams.get('callbackUrl') ?? '/'
   const error = searchParams.get('error')
-  const stateFromCookie = getCookie(GITHUB_STATE_COOKIE)
+  const stateCookie = decodeOAuthStateCookie(getCookie(GITHUB_STATE_COOKIE))
   const errorReturn = `${source}?error=oauth_error`
 
   if (error != null) {
@@ -172,7 +175,7 @@ export const handleGithubCallback = async (request: Request): Promise<Response> 
     return redirectTo(request, errorReturn)
   }
 
-  if (code != null && state !== stateFromCookie) {
+  if (code != null && state !== stateCookie?.csrf) {
     logger.error({
       github_oauth: {
         error: 'state mismatch',
@@ -190,7 +193,14 @@ export const handleGithubCallback = async (request: Request): Promise<Response> 
 
   const tokens = await exchangeGithubCode(code)
   if (tokens == null) return redirectTo(request, errorReturn)
-  return completeSignIn(request, 'github', tokens, source, callbackUrl)
+  return completeSignIn(
+    request,
+    'github',
+    tokens,
+    source,
+    callbackUrl,
+    stateCookie?.rememberMe ?? false
+  )
 }
 
 /** Google OAuth callback: `/routes/oauth/google`. The source rides in the state. */
@@ -200,7 +210,7 @@ export const handleGoogleCallback = async (request: Request): Promise<Response> 
   const code = searchParams.get('code')
   const state = searchParams.get('state')
   const error = searchParams.get('error')
-  const stateFromCookie = getCookie(GOOGLE_STATE_COOKIE)
+  const stateCookie = decodeOAuthStateCookie(getCookie(GOOGLE_STATE_COOKIE))
 
   if (state == null) {
     logger.error({
@@ -229,7 +239,7 @@ export const handleGoogleCallback = async (request: Request): Promise<Response> 
     return redirectTo(request, errorReturn)
   }
 
-  if (code != null && decodedState.csrfToken !== stateFromCookie) {
+  if (code != null && decodedState.csrfToken !== stateCookie?.csrf) {
     logger.error({
       google_oauth: {
         error: 'state csrf mismatch',
@@ -251,6 +261,7 @@ export const handleGoogleCallback = async (request: Request): Promise<Response> 
     'google',
     tokens,
     decodedState.source,
-    decodedState.callbackUrl ?? '/'
+    decodedState.callbackUrl ?? '/',
+    stateCookie?.rememberMe ?? false
   )
 }

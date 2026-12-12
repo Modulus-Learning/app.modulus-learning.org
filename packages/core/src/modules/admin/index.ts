@@ -33,8 +33,6 @@ import {
   AdminSessionRevoker,
   AdminSessionVerifier,
 } from './session/services/session.js'
-import { AdminTokenIssuer } from './session/services/token-issuer.js'
-import { AdminTokenRefreshService } from './session/services/token-refresh.js'
 import { AdminTokenVerifier } from './session/services/token-verifier.js'
 import { UserCommands } from './users/commands.js'
 import { UserMutations, UserQueries } from './users/repository/index.js'
@@ -83,18 +81,18 @@ const createUserRegistry = () =>
 
 const createAdminSessionRegistry = () =>
   new Registry()
-    .addClass('tokenIssuer', AdminTokenIssuer)
     .addClass('tokenVerifier', AdminTokenVerifier)
     .addClass('queries', AdminSessionQueries)
     .addClass('mutations', AdminSessionMutations)
-    .addClass('tokenRefreshService', AdminTokenRefreshService)
-    .addClass('passwordSignInService', AdminPasswordSignInService)
+    // The session services come before the sign-in service that issues
+    // through them: a registry entry sees only the entries added before it.
     .addClass('sessionStore', AdminSessionStore)
     .addClass('sessionBinding', AdminSessionBinding)
     .addClass('sessionIssuer', AdminSessionIssuer)
     .addClass('sessionRefresher', AdminSessionRefresher)
     .addClass('sessionRevoker', AdminSessionRevoker)
     .addClass('sessionVerifier', AdminSessionVerifier)
+    .addClass('passwordSignInService', AdminPasswordSignInService)
     .addClass('commands', AdminSessionCommands)
 
 // No repository of its own: it consumes the root-composed
