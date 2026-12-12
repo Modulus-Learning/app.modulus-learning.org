@@ -1,6 +1,6 @@
 # Revocable Sessions
 
-Date: 2026-12-11
+Date: 2026-12-11. Revised 2026-12-12 after an independent review.
 
 Status: Draft for review. Nothing described here is implemented. Every
 behaviour below is proposed until the work ships.
@@ -89,15 +89,24 @@ These hold in every part of the design, and the tests pin them.
    counter. At most the current generation and, during grace, its immediate
    predecessor are accepted. Neither can create a second, independently
    renewable chain. See [Rotation](#rotation).
-5. **Outages are never sign-outs.** A database failure during verification,
-   renewal or sign-out is reported as unavailable. It never clears cookies and
-   never sends anyone to sign-in or the relaunch message.
+5. **Outages are never sign-outs.** A database failure during verification or
+   renewal is reported as unavailable. It never clears cookies, never changes
+   account state, and never sends anyone to sign-in or the relaunch message.
+   This binds every caller that reads session state, not only the session
+   middleware. See [Outages Outside the Session
+   Middleware](#outages-outside-the-session-middleware). The one exception is
+   an explicit sign-out. The user asked to leave, so the cookies are cleared
+   anyway and the sign-out is reported as unconfirmed. See
+   [Sign-Out](#sign-out).
 6. **Only the session middleware's responses carry session meaning.** The
    browser acts only on responses marked with `x-modulus-auth-boundary`. A 401
    from a business handler is just an error.
-7. **No PII in tokens, logs or events.** Session events log internal ids
-   (session id, user id, admin id) only. This matches the repository's
-   standing rule.
+7. **Personal data stays where it is today.** Session logs and events carry
+   internal ids only (session id, user id, admin id). Tokens carry no personal
+   data beyond what they carry today, and none of the new claims is personal
+   data. [Token Claims](#token-claims) lists every personal field, token by
+   token. Activities receive only the opaque user id and the display name, as
+   the repository's standing rule requires.
 
 ## Settled Decisions
 
@@ -213,6 +222,20 @@ carry `sv`.
 came from without a database read. It is not personal data. It is the
 session's own type, and only the holder of the token sees it.
 
+**Personal data in tokens.** This design adds none. The new claims (`typ`,
+`dom`, `sid`, `gen`, `origin`, `sv`) are internal ids, counters and types.
+The personal fields the tokens already carry are unchanged:
+
+| Token | Personal fields | Who holds it |
+|---|---|---|
+| Learner access | `user.full_name`, the display name | The learner's own browser, in an `HttpOnly` cookie |
+| Learner refresh | none | The same |
+| Admin access | The existing `user` object: `email`, `given_name`, `family_name` (`modules/admin/session/schemas.ts`) | The admin's own browser, in an `HttpOnly` cookie |
+| Admin refresh | none | The same |
+| Agent access | `user.full_name`, the display name | The activity page. The display name and the opaque user id are what activities may receive. No email, institutional id or gradebook data. |
+
+Trimming the admin `user` object is outside this specification.
+
 ### The Session Service
 
 A shared, domain-parameterised implementation lives in
@@ -246,14 +269,20 @@ Every sign-in path goes through `SessionIssuer.issue`:
 
 The caller passes what it observed before taking the lock: the account id,
 the `session_version` it read, and for password sign-in the password hash it
-verified. Then, in one transaction:
+verified. The observed `session_version` must come from **the read that
+established the account's identity**: the lookup by the credentials. A later
+read, or a write that returns the row, can carry a version set by a revocation
+the identity check never saw, and would let issuance pass the check below.
+Then, in one transaction:
 
 1. Lock the account row.
 2. **Revalidate.** The account exists and is enabled. `session_version` equals
    the observed value. For password sign-in, the stored hash equals the
-   verified hash. If any check fails, refuse with `ERR_UNAUTHORIZED` and change
-   nothing. This blocks a sign-in that verified the old password and then waited
-   out a concurrent password change.
+   verified hash. For an LTI launch, the account's `lti_iss` and `lti_sub`
+   still equal the launch's issuer and subject. If any check fails, refuse
+   with `ERR_UNAUTHORIZED` and change nothing. This blocks a sign-in that
+   verified the old password and then waited out a concurrent password change,
+   and a launch that resolved an identity an administrator then unlinked.
 3. **Admin replacement only.** If the admin sign-in request presented an admin
    refresh cookie whose signature verifies, and its expiry is ignored for this
    purpose, end that session with `end_reason = 'replaced'`. If it belongs to
@@ -275,17 +304,43 @@ The existing bookkeeping (`last_login`, `failed_login_attempts`, the
 `user_logins` record) stays where it is today. It isn't moved into the session
 transaction.
 
+**LTI sign-in.** `signInLti` (`modules/app/session/services/lti-sign-in.ts`)
+resolves the account in one of four ways: by issuer and subject
+(`findUserByLtiId`), by email (`findUserByEmail`), by creating it
+(`createLtiUserIfAbsent`), or by adopting the row a concurrent launch created.
+The observed `session_version` comes from that resolving read. It does not
+come from the rows that `linkLtiIdentity` or `updateUser` return afterwards,
+because an unlink that commits between resolution and bookkeeping would show
+up in those rows. `SignInResult` carries the observed version to the launch
+handlers in `launch.ts`, which pass it to `SessionIssuer.issue`.
+
+The first-link path, where an account found by email has no LTI identity yet,
+needs nothing extra. Linking doesn't change `session_version`. An unlink that
+commits after the link increments it, and issuance then refuses. The identity
+check under the lock covers both paths in any case.
+
 ### Rotation
 
 Refresh (`SessionRefresher.refresh`, behind the existing `refreshTokens`
-commands) runs these steps in order. Steps 1–2 touch no state.
+commands) runs these steps in order. Steps 1–3 touch no state and read no
+database.
 
-1. **Verify the token.** Signature, `aud`, `iss`, `exp`, `typ: 'refresh'` and
-   the expected `dom`. Any failure returns `ERR_UNAUTHORIZED` (`terminal`).
-2. **Read the claims.** `sid`, `gen` (*t*) and the account id. A missing or
-   malformed claim returns `terminal`.
-3. **Lock** the account row (by the token's account id), then the session row.
-4. **Check, in this order.** The first match decides:
+1. **Verify the token.** Signature, `aud`, `iss`, `typ: 'refresh'` and the
+   expected `dom`. Expiry is checked in step 3, not here. Any failure returns
+   `ERR_UNAUTHORIZED` (`terminal`) with no hint.
+2. **Read the claims.** `sid`, `gen` (*t*), the account id and, for learners,
+   `origin`. A missing or malformed claim returns `terminal` with no hint.
+3. **Check expiry.** If `exp` has passed, return `terminal` with the token's
+   `origin` as the hint, and stop. An expired token can supply a recovery hint
+   and nothing else: it never renews, and it causes no state change. This is
+   the normal way an LTI session ends. A refresh token's expiry is capped at
+   the session's `expires_at`, so once a 48-hour session runs out, its refresh
+   token has expired too. Without this step, a learner outside the Canvas
+   frame would lose the relaunch hint at exactly the moment it matters.
+   Ending a session uses the same rule: signature checked, expiry ignored (see
+   [Ending Sessions](#ending-sessions)).
+4. **Lock** the account row (by the token's account id), then the session row.
+5. **Check, in this order.** The first match decides:
 
 | Condition | Result | State change |
 |---|---|---|
@@ -295,12 +350,16 @@ commands) runs these steps in order. Steps 1–2 touch no state.
 | `now ≥ expires_at` | `terminal` | end, `expired` |
 | *t > L* | `terminal` (logged as an error) | end, `replay` |
 | *t = L* | **rotate** | *L* → *L + 1*, `rotated_at = now`, `grace_used = false` |
-| *t = L − 1*, learner, `now − rotated_at ≤ grace`, `grace_used = false` | **grace** | `grace_used = true`. *L* and `rotated_at` don't change. |
+| *t = L − 1*, learner, `now − rotated_at < grace`, `grace_used = false` | **grace** | `grace_used = true`. *L* and `rotated_at` don't change. |
 | *t = L − 1*, otherwise (including every admin) | `terminal` | end, `replay` |
 | *t < L − 1* | `terminal` | end, `replay` |
 
-5. On rotate or grace, read abilities and sign a pair at the session's (new)
+6. On rotate or grace, read abilities and sign a pair at the session's (new)
    *L*. Update `refresh_expires_at`. Commit, then return the pair.
+
+The grace comparison is strict (`<`). With
+`USER_SESSION_REFRESH_GRACE_SECONDS=0` no request gets grace, not even one at
+the same instant as the rotation, so `0` really does make learners strict.
 
 A generation from the future (*t > L*) can't arise in normal operation. It
 means a forged token or a database restored from an earlier backup. Both are
@@ -319,8 +378,12 @@ whose limits this specification accepts unchanged:
 - **No fork.** The grace pair and the live successor share generation *L*.
   Whichever rotates first moves the session to *L + 1* and makes the other
   stale.
-- **A retry within the window after a lost response succeeds** for learners.
-  For admins, it ends the session.
+- **A retry within the window after a lost response succeeds** for learners,
+  provided the grace setting is positive and the predecessor token hasn't
+  expired in the meantime. With the default settings a refresh token's expiry
+  is the session's `expires_at`, so the second condition matters only at the
+  very end of a session, which is ending anyway. For admins, the retry ends
+  the session.
 - **A delayed response can still lose.** If another request moves the session
   on before a delayed generation-*L* response writes its cookies, the browser
   ends up holding a predecessor. Its next renewal is replay, and the session
@@ -389,7 +452,7 @@ read. Then:
 
 | Token | Database read | Result |
 |---|---|---|
-| Valid signature, not expired | One indexed read joining the session row and the account | `valid` (payload, `expires_at_ms`) if the session is live, otherwise `ended` (`origin`) |
+| Valid signature, not expired | One indexed read joining the session row and the account | `valid` (payload, `expires_at_ms`, the session's `session_version`) if the session is live, otherwise `ended` (`origin`) |
 | Expired | none | `expired` (`origin`, taken from the signed payload with expiry ignored) |
 | Bad signature, wrong `typ` or `dom`, malformed payload | none | `invalid` |
 | Database error during the read | — | `ERR_DATABASE`, which the host treats as `unavailable` |
@@ -405,8 +468,24 @@ minor release and called out in the changeset.
 
 ### Agent Tokens
 
-- `claimAuthCode` (`modules/agent/auth/services/agent-auth.ts`) puts the user's
-  current `session_version` into the token as `sv`.
+- **Authorization codes carry the version too.** `createAuthCode`
+  (`modules/agent/auth/services/agent-auth.ts`) stores on the code the
+  `session_version` of the learner session that authorized it, in a new
+  column `agent_auth_codes.session_version integer not null`. The version
+  reaches core from `checkAccess`'s `valid` result, through the host's
+  `toUserRequestContext` and `UserAuth`. A live session's version always
+  equals the account's, so this is the account's version at the moment the
+  learner's session was verified.
+- `claimAuthCode` compares the code's version with the user's current
+  `session_version`. A mismatch gives `ERR_UNAUTHORIZED`, so a code
+  authorized before a password change, a reset, `setPassword`, disablement or
+  an unlink can't be exchanged after it. Codes live for 5 minutes, so this
+  window is narrow, but without the check the exchange would stamp the *new*
+  version into the token, and that token would keep renewing.
+- The token's `sv` is the code's version. A revocation that commits between
+  the comparison and the token's signing leaves a token carrying the old
+  version, and it fails at its first renewal, about 60 seconds later. That is
+  the same bound every other agent token has.
 - The agent token renewal (`modules/agent/auth/services/token-refresh.ts`)
   already reads the user row once `renew_after` has passed. It now also
   requires `user.session_version === auth.sv`. A mismatch gives
@@ -447,7 +526,7 @@ New core settings, read in `packages/core/src/config.ts` and
 | `USER_LTI_SESSION_MAX_AGE_SECONDS` | `172800` (48 hours) | Absolute lifetime of learner and instructor sessions created by an LTI launch (`origin = 'lti'`) |
 | `USER_SESSION_MAX_AGE_SECONDS` | `2592000` (30 days) | Absolute lifetime of every other learner and instructor session |
 | `ADMIN_SESSION_MAX_AGE_SECONDS` | `604800` (7 days) | Absolute lifetime of admin sessions |
-| `USER_SESSION_REFRESH_GRACE_SECONDS` | `30` | Learner grace window. `0` makes learners strict too. |
+| `USER_SESSION_REFRESH_GRACE_SECONDS` | `30` | Learner grace window. A non-negative integer. Grace applies only while `now − rotated_at` is strictly less than this, so `0` makes learners strict too. |
 | `SESSION_RETENTION_SECONDS` | `604800` (7 days) | How long unusable sessions are kept before cleanup |
 
 There is no admin grace setting. Admins are strict.
@@ -500,6 +579,11 @@ gains an optional `hint`. The renewal server functions
 Core's refresh refusal carries `origin` and, for replay, `cause: 'replay'` in
 the error's public details. `ERR_DATABASE` stays `transient`.
 
+`renewSession` in `renewal.ts` maps an `unavailable` snapshot to `transient`.
+Today any state that is neither `valid` nor `renewable` becomes `terminal`
+(`renewal.ts:48`), and that rule would otherwise turn an outage into a
+sign-out.
+
 ### The Boundary
 
 `boundaryDecision` (`lib/session/boundary.ts`) gains `unavailable`, and every
@@ -526,6 +610,31 @@ An `unauthorized` response also carries `x-modulus-session-hint: lti` or
 
 Automatic replay still happens only after a `renew` signal. That signal proves
 the handler didn't run.
+
+### Outages Outside the Session Middleware
+
+`enforceSession` (`lib/server-fn.server.ts`) answers an `unavailable` state
+with the marked 503 before any gated handler runs. Several callers read
+session state without going through it, and today each treats every state
+other than `valid` as "no session". Under revocation, that would make a
+database outage look like a sign-out, which breaks Contract 5. Each changes as
+follows:
+
+| Caller | Today, for any state other than `valid` | During an outage, after |
+|---|---|---|
+| `getCoreUserRequestContext` / `getCoreAdminRequestContext` (`lib/core/start-adapter.ts`) | returns `undefined` | throws `SessionUnavailableError`. Gated server functions never see this, because `enforceSession` has already answered. The callers below do. |
+| Agent authorization (`modules/agent/handlers/authorize.server.ts`) | redirects with `error=access_denied` | redirects with `error=temporarily_unavailable` (RFC 6749 §4.1.2.1). The agent already treats `access_denied` as an ended session (`apps/agent/src/core/auth.ts`) and any other listed error as a failure, so no agent change is needed. |
+| OAuth callback (`modules/app/session/oauth-callback.server.ts`) | treats the learner as signed out, so a Google or GitHub link becomes an ordinary sign-in | stops before calling `signInGoogle` or `signInGithub` and redirects to the source with `error=unavailable`. Nothing is linked, created or signed in. |
+| Legacy session endpoint (`server-routes/auth/session.ts`) | 200 with `null` | 503 with the same `no-store` headers and no body |
+| Session snapshots (`modules/{app,admin}/session/session-state.ts`) | `session: null` | gain `unavailable: true`. Every consumer checks it before reading `null` as signed out: `resolveGuardedSession` (above), the `_forms` layout (`routes/$lng/_forms/route.route.tsx`) and the LTI launch route (`routes/lti/launch/$activity_id.route.tsx`) |
+| Deep-link activities route (`server-routes/lti/deep-link/activities.ts`) | 401 `Not authenticated` | 503 |
+| `requireSession` (`lib/server-fn-guards.ts`) | 401 | the boundary's marked 503 |
+
+The rule behind the table: code that reads session state must handle
+`unavailable` explicitly. Code that tests `status === 'valid'` and treats
+everything else as anonymous is the pattern to remove. The implementation plan
+checks every caller of `getUserSessionState` and `getAdminSessionState` against
+this rule, not only the ones listed here.
 
 ### The Recovery Decision
 
@@ -582,13 +691,23 @@ right place.
 
 ### Principals and Cross-Tab Notices
 
-- `Principal` (`lib/session/principal.ts`) gains an optional `sessionId`.
-  `principalOf('admin', session)` fills it from the access token's `sid`.
-  `principalOf('user', …)` leaves it out.
-- `samePrincipal` compares domain and user id, plus `sessionId` when both
-  principals carry one. A learner relaunch as the same user is therefore
-  continuity, while a second admin sign-in, even as the same admin, is a
-  change. Rotation keeps `sid`, so renewal is never a change.
+- `Principal` (`lib/session/principal.ts`) becomes a union by domain:
+  `{ domain: 'user'; userId }` or `{ domain: 'admin'; userId; sessionId }`.
+  The admin `sessionId` is required, not optional. `principalOf('admin',
+  session)` fills it from the access token's `sid`, which the admin token
+  schema requires.
+- `samePrincipal` compares domain and user id, and for admins `sessionId` as
+  well. An admin principal that arrives without a `sessionId`, such as a
+  malformed cross-tab notice, matches nothing. Comparing the session only
+  "when both carry one" would let a missing id match any session for that
+  admin. A learner relaunch as the same user is continuity, while a second
+  admin sign-in, even as the same admin, is a change. Rotation keeps `sid`, so
+  renewal is never a change.
+- The same comparison applies at the request boundary (`boundaryDecision`) and
+  when a renewal's principal is compared with the page's. The boundary's one
+  existing exemption stays as it is and is stated here so it isn't mistaken
+  for a gap: a server function invoked during server rendering (handler type
+  `ssr`) has no page yet and isn't asked for an expected principal.
 - `notifySessionAction` (`lib/session/coordination.ts`) posts
   `{ type: 'session-changed', principal }`, where `principal` is the sender's
   new principal or `null` after sign-out. A receiver flags a change only if
@@ -602,14 +721,41 @@ right place.
 
 1. Call `core.{app,admin}.session.endSession` with the refresh cookie, or the
    access cookie if there is no refresh cookie.
-2. Clear the cookies **whatever the result**.
-3. Return `{ redirectTo: '/', confirmed }`. `confirmed` is false only when
-   core returned `ERR_DATABASE` or failed outright.
+2. Clear the cookies **whatever the result**, by the deletion rule below. This
+   is the one exception to Contract 5.
+3. Return `{ redirectTo, confirmed }`. `confirmed` is false only when core
+   returned `ERR_DATABASE` or failed outright. `redirectTo` is `/`, or
+   `/?signed_out=unconfirmed` when `confirmed` is false.
 
-When `confirmed` is false, the sign-out UI says the browser is signed out but
-the server couldn't confirm it, and suggests changing the password if the
-device is shared. The learner and admin sign-out server functions
-(`modules/{app,admin}/session/sign-out.ts`) pass `confirmed` through.
+**Where the unconfirmed result is shown.** The browser wrapper
+(`completeSignOut` in `framework/index.tsx`) navigates to `redirectTo` as soon
+as the server function returns, so the page that signed out can't show
+anything. The destination shows the notice instead, when the `signed_out`
+parameter is present: the browser is signed out, but the server couldn't
+confirm it, so change your password if the device is shared. A query
+parameter works where a flash cookie might not, because it doesn't depend on
+the browser accepting a cookie in a cross-site frame. The learner and admin
+sign-out server functions (`modules/{app,admin}/session/sign-out.ts`) pass
+`redirectTo` and `confirmed` through.
+
+**Deleting cookies.** A deletion is a `Set-Cookie` with the same name, `Path`,
+`SameSite`, `Secure` and `HttpOnly` as the write that set the cookie, and an
+expiry in the past. A new `sessionCookieDeletes(access, refresh)` in
+`lib/session/cookies.ts` builds them from the same settings that
+`sessionCookieWrites` uses. Every session cookie deletion goes through it:
+`clearSession` in `password-sign-in.server.ts`, which serves sign-out and the
+password-change flows below.
+
+Today `clearSession` passes only `{ path: '/' }`. A cookie written without a
+`SameSite` attribute is treated as `Lax`, and RFC 6265bis has the browser
+ignore a `Lax` or `Strict` cookie set by a response to a cross-site request.
+Inside the Canvas iframe, where the session cookies have to be
+`SameSite=None; Secure`, today's sign-out therefore leaves the cookies in
+place. The LTI launch handler already deletes its state cookie with explicit
+attributes (`modules/lti/handlers/launch.server.ts`). The plan checks the other
+deletion sites (`lib/server-request.ts`, and the flash cookie in
+`server/start.ts`) and moves any that delete a `SameSite=None` cookie onto the
+same rule.
 
 ### Password Changes
 
@@ -634,7 +780,11 @@ password while framed is sent wherever `recoveryFor` points.
   adds the two `session_version` columns, the two session tables, their enums
   and their indexes, and drops `agent_refresh_tokens`. Removing the table also
   removes `database/schema/source/agent-refresh-tokens.ts` and its export from
-  `database/schema/index.ts`.
+  `database/schema/index.ts`. The same migration adds
+  `agent_auth_codes.session_version` and deletes every row in
+  `agent_auth_codes` first, so no code without a version survives the
+  upgrade. Codes last 5 minutes, and instances are stopped for the upgrade
+  anyway, so nothing of value is lost.
 - **Upgrade:** stop every instance, migrate, start the new release. Tokens
   issued before the upgrade lack `typ` and `sid`, so they fail as `invalid`.
   Everyone signs in or relaunches once. Agent tokens without `sv` fail at their
@@ -654,13 +804,23 @@ explicit barriers, not timing.
 
 **Rotation state machine** (unit, `decideRefresh`): every row of the
 [Rotation](#rotation) table for both domains, including *t > L*, an expired
-session, a stale `session_version` and grace boundaries at exactly
-`rotated_at + grace`.
+session and a stale `session_version`. Grace boundaries: just inside the
+window gets grace, and exactly `rotated_at + grace` is replay. With grace set
+to `0`, a predecessor presented at the same instant as the rotation is replay.
+
+Every refresh test that involves grace sets a positive grace explicitly rather
+than relying on the default.
 
 **Refresh:**
 
-- Rotation advances *L* and returns a pair at *L + 1*. The old token then
-  replays, and the session ends.
+- Rotation advances *L* and returns a pair at *L + 1*. Then the old token is
+  replay and ends the session: for an admin at once, and for a learner once
+  the grace window has passed or grace for that generation has been used.
+- An expired refresh token returns `terminal` with its `origin` as the hint.
+  It reads no database and changes no state. A learner LTI session presented
+  after its `expires_at` gives the `lti` hint.
+- A token with a bad signature, the wrong `typ` or `dom`, or a missing claim
+  returns `terminal` with no hint.
 - Two concurrent refreshes with the same token. Learner: one rotates, one
   takes grace, and the resulting tokens share *L*. Admin: one rotates, and the
   other ends the session.
@@ -697,6 +857,12 @@ session, a stale `session_version` and grace boundaries at exactly
   refused, and no session is created.
 - Sign-in against a disabled account, or after `session_version` changed, is
   refused under the lock.
+- **LTI launch racing an unlink:** the launch resolves the account by issuer
+  and subject, an administrator's unlink commits, then the launch's
+  bookkeeping and issuance run. Issuance is refused and no session is created,
+  even though the row the bookkeeping returned carries the new version. The
+  same holds on the first-link path (account found by email, then linked) when
+  the unlink commits after the link.
 - Admin sign-in ends the session it replaces, including across two admin
   accounts. If that end fails, the new session is rolled back.
 - Learner sign-in leaves the previous session live.
@@ -719,7 +885,9 @@ An expired token needs no database read. A database error gives
 
 **Agent:** a renewal after `session_version` changes returns
 `ERR_UNAUTHORIZED`. Without a change, renewal succeeds. A token without `sv`
-is rejected.
+is rejected. An authorization code created before an account-wide revocation
+can't be exchanged after it. Without a revocation, the exchange succeeds and
+the token's `sv` is the code's version.
 
 **Cleanup:** a row is pruned only after it has been unusable for longer than
 the retention period. Live rows are never pruned.
@@ -739,15 +907,34 @@ Host tests (`pnpm -F @modulus-learning/host-tanstack-start test`):
   level, and `unavailable` always gets retry.
 - Sign-in page backstop: a framed render shows relaunch.
 - `samePrincipal` and cross-tab notices: a learner relaunch as the same user is
-  not a change. A second admin session is. Sign-out always flags.
-- `signOutDomain`: clears cookies whether core succeeds or fails, and reports
-  `confirmed` accordingly.
+  not a change. A second admin session is. An admin principal without a
+  `sessionId` matches nothing. Sign-out always flags.
+- `boundaryDecision`: an admin request whose expected principal names another
+  session is `changed`. An `ssr` handler stays exempt.
+- `renewSession`: an `unavailable` snapshot is `transient`, never `terminal`.
+- Every row of [Outages Outside the Session
+  Middleware](#outages-outside-the-session-middleware). In particular, the
+  OAuth callback during an outage calls neither sign-in command and changes no
+  account, and agent authorization answers `temporarily_unavailable`, not
+  `access_denied`.
+- `signOutDomain`: clears cookies whether core succeeds or fails, with
+  deletions whose `Path`, `SameSite`, `Secure` and `HttpOnly` match the
+  writes, and reports `confirmed` accordingly. An unconfirmed sign-out
+  redirects with `signed_out=unconfirmed`, and the destination shows the
+  notice.
 
 Gradebook session HTTP suite (`pnpm test:session`): end to end against the
-built server, covering sign-in, sign-out followed by refresh with the copied
-cookie (refused), a password change followed by the old access cookie
-(refused on the next request), and a revoked session inside a framed request
-(`Sec-Fetch-Dest: iframe`) rendering relaunch.
+built server, covering:
+
+- sign-in, then sign-out followed by refresh with the copied cookie (refused);
+- a password change followed by the old access cookie (refused on the next
+  request);
+- a revoked session inside a framed request (`Sec-Fetch-Dest: iframe`)
+  rendering relaunch;
+- sign-out's `Set-Cookie` deletions carrying `SameSite=None; Secure` when the
+  session cookies are configured that way;
+- an LTI session past its `expires_at`, at top level with only the refresh
+  cookie left, rendering relaunch rather than plain sign-in.
 
 ## Delivery
 
@@ -759,18 +946,21 @@ green.
 2. **Core session service.** `decideRefresh` with its unit tests, then the
    issuer, refresher, revoker and `checkAccess`, with integration tests.
 3. **Issuance paths.** Move all eight sign-in paths onto `SessionIssuer`. Add
-   the new token claims.
+   the new token claims. Capture the observed version at identity resolution,
+   including in `signInLti`, and add the LTI identity check under the lock.
 4. **Revocation callers.** `endAllSessions` in the six operations above, with
    `unlinkLtiIdentity`'s update and the revocation in one transaction.
-5. **Agent `sv`.**
+5. **Agent `sv`.** On authorization codes and on agent tokens.
 6. **Cleanup.**
 7. **Host verification and failure contract.** `checkAccess` in
-   `context.ts`, the new session states, the marked boundary, and the replay
-   errors.
+   `context.ts`, the new session states, the marked boundary, the replay
+   errors, and every caller in [Outages Outside the Session
+   Middleware](#outages-outside-the-session-middleware).
 8. **Host recovery.** `recovery.ts`, its callers, and the sign-in page
    backstop.
 9. **Host identity, sign-out and password flows.** Principals, cross-tab
-   notices, `signOutDomain`, the password-change redirects and admin sign-in
+   notices, `signOutDomain` with attribute-matched cookie deletion and the
+   unconfirmed notice, the password-change redirects and admin sign-in
    replacement.
 10. **Public entry point.** Remove the learner and admin verifiers from
     `@modulus-learning/core/tokens`.
@@ -830,7 +1020,14 @@ separately. They land on one feature branch and merge into `develop` together.
 - **The agent's `access_denied` path.** Once revocation is in place, more agent
   authorizations will end in `access_denied` (from
   `modules/agent/handlers/authorize.server.ts`). How the agent presents that to
-  a learner is worth a look, but it is outside this specification.
+  a learner is worth a look, but it is outside this specification. An outage
+  now gives `temporarily_unavailable` instead, which the agent reports as a
+  failure rather than an ended session. Whether it should retry on its own is
+  also outside this specification.
+- **Sign-out inside Canvas may not work today.** The cookie deletion fix in
+  [Sign-Out](#sign-out) follows from the cookie rules rather than from an
+  observed failure. The HTTP suite pins the attributes. Confirming the
+  behaviour in a real Canvas iframe is worth doing once, on staging.
 - **`Sec-Fetch-Dest` support.** Current Chrome, Firefox and Safari send it. If
   it's missing, server-rendered framed pages fall through to the sign-in page,
   where the client-side backstop shows relaunch instead.
