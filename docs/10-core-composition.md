@@ -450,10 +450,12 @@ imports the Canvas package, and a deliberately non-Canvas test adapter
 (`packages/core/src/test-support/lms.ts`) runs the launch, deep-linking, and
 registration services without Canvas.
 
-One related composition is kept deliberately separate: **token verification**
-(`public/tokens.ts`) builds its own small `AsyncRegistry` of the three verifiers
-so the host can validate a token without composing the full core graph (and
-without a DB pool). This is exported as the `@modulus-learning/core/tokens`
+One related composition is kept deliberately separate: **agent token
+verification** (`public/tokens.ts`) builds its own small `AsyncRegistry` with the
+agent verifier, so the host can validate an agent bearer token without composing
+the full core graph (and without a DB pool). Learner and admin sessions are
+checked through core's `session.checkAccess` commands instead, because whether a
+session can still be used needs the database. This is exported as the `@modulus-learning/core/tokens`
 entry point and is what `getCoreTokenVerifiers` in the host adapter uses.
 
 ## Why This Design

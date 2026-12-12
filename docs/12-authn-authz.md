@@ -75,11 +75,14 @@ Two things follow from this design:
    so a token minted for one actor fails schema validation when parsed as another.
    LTI message signing uses a *separate* keypair (`config.lti.jwks`) — see
    [LTI](./13-lti.md).
-2. **Verification is decoupled from the full core graph.** A small standalone
-   registry (`public/tokens.ts`, exported as `@modulus-learning/core/tokens`)
-   composes just the three verifiers, so a host can validate a token without a
-   database pool or the full service graph. The gradebook's session readers use
-   it through `getCoreTokenVerifiers` (`packages/host-tanstack-start/src/lib/core/instance.ts`).
+2. **Agent verification is decoupled from the full core graph.** A small
+   standalone registry (`public/tokens.ts`, exported as
+   `@modulus-learning/core/tokens`) composes just the agent verifier, so a host
+   can validate an agent bearer token without a database pool or the full
+   service graph. The host uses it through `getCoreTokenVerifiers`
+   (`packages/host-tanstack-start/src/lib/core/instance.ts`). Learner and admin
+   sessions are checked with core's `session.checkAccess` commands, which read
+   the session row.
 
 ## Sessions & Token Refresh
 

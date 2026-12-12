@@ -1,5 +1,5 @@
 import type { TokenVerifiers } from '@modulus-learning/core/tokens'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, expectTypeOf, test, vi } from 'vitest'
 
 import { toAdminRequestContext, toAgentRequestContext, toUserRequestContext } from './instance'
 
@@ -10,6 +10,12 @@ const verifiersReturning = (result: unknown) => {
     verifyAccessToken,
   }
 }
+
+// Finding 18: the standalone verifiers are the agent's alone. Learner and
+// admin sessions are checked with core's `session.checkAccess` commands.
+test('core/tokens offers only the agent verifier', () => {
+  expectTypeOf<keyof TokenVerifiers>().toEqualTypeOf<'agent'>()
+})
 
 describe('toAgentRequestContext', () => {
   const scopeId = '019c3298-2644-72f8-83c6-cdc77cc2d90e'
