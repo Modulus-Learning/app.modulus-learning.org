@@ -24,6 +24,11 @@ vi.mock('@/modules/app/activities/activity-codes-fn', () => ({
   listActivityCodesFn: mocks.listActivityCodesFn,
 }))
 vi.mock('@/lib/session/browser-renewal', () => ({ renewInBrowser: mocks.renewInBrowser }))
+const framing = vi.hoisted(() => ({ framed: false }))
+vi.mock('@/lib/session/recovery', async (importActual) => ({
+  ...(await importActual<typeof import('@/lib/session/recovery')>()),
+  isFramed: () => framing.framed,
+}))
 
 import { createRoute } from './deep-link.route'
 
@@ -42,6 +47,7 @@ const snapshot = (fields: object) => ({
 afterEach(unmountRoute)
 beforeEach(() => {
   vi.clearAllMocks()
+  framing.framed = false
 })
 
 describe('LTI deep-link route during a session outage', () => {
@@ -75,4 +81,20 @@ describe('LTI deep-link route during a session outage', () => {
 
     expect(await mount()).toContain('page')
   })
+})
+
+describe('LTI deep-link route without a session', () => {
+  test.each([undefined, { origin: 'lti' }, { origin: 'other' }])(
+    'framed (hint %j) → the relaunch view, not "Unauthenticated"',
+    async (hint) => {
+      framing.framed = true
+      mocks.getUserSessionFn.mockResolvedValue(snapshot(hint == null ? {} : { hint }))
+
+      const text = await mount()
+
+      expect(text).toContain('Please relaunch the activity from')
+      expect(text).not.toContain('Unauthenticated')
+      expect(mocks.listActivityCodesFn).not.toHaveBeenCalled()
+    }
+  )
 })

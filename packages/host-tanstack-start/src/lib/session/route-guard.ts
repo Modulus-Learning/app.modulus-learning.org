@@ -1,3 +1,4 @@
+import { isFramed } from '@/lib/session/recovery'
 import { SESSION_UNAVAILABLE_MESSAGE, SessionUnavailableError } from '@/lib/session/replay'
 import {
   type BrowserSession,
@@ -94,20 +95,33 @@ export const requireAvailable = <T extends { unavailable: boolean }>(snapshot: T
   return snapshot
 }
 
+/**
+ * `anonymous` carries what the recovery decision needs: the hint, and whether
+ * this view is framed. On a server render that is the navigation request's
+ * `Sec-Fetch-Dest` (the snapshot's `framed`); in the browser, `isFramed()`,
+ * because a client navigation's snapshot comes from a plain fetch.
+ */
 export type GuardDecision<TSession> =
   | { kind: 'session'; session: TSession }
-  | { kind: 'anonymous'; hint?: SessionHint }
+  | { kind: 'anonymous'; hint?: SessionHint; framed: boolean }
   | { kind: 'ssr-recovery' }
-
-const anonymous = (hint: SessionHint | undefined): { kind: 'anonymous'; hint?: SessionHint } =>
-  hint == null ? { kind: 'anonymous' } : { kind: 'anonymous', hint }
 
 export const resolveGuardedSession = async <TSession>(args: {
   domain: SessionDomain
   load: () => Promise<SessionSnapshot<TSession>>
   renew: () => Promise<RenewalOutcome>
   isServer: boolean
+  /** The browser's framing check; `isFramed` unless a test supplies one. */
+  framed?: () => boolean
 }): Promise<GuardDecision<BrowserSession<TSession>>> => {
+  const framedNow = (snapshotFramed: boolean) =>
+    args.isServer ? snapshotFramed : (args.framed ?? isFramed)()
+  const anonymous = (
+    hint: SessionHint | undefined,
+    framed: boolean
+  ): { kind: 'anonymous'; hint?: SessionHint; framed: boolean } =>
+    hint == null ? { kind: 'anonymous', framed } : { kind: 'anonymous', hint, framed }
+
   let snapshot = await args.load()
   if (snapshot.unavailable) throw new SessionRenewalUnavailable(args.domain)
   if (snapshot.session == null && snapshot.renewable) {
@@ -115,11 +129,11 @@ export const resolveGuardedSession = async <TSession>(args: {
     const outcome = await args.renew()
     if (outcome.status === 'transient') throw new SessionRenewalUnavailable(args.domain)
     // The renewal's hint explains the end; the snapshot read before it is stale.
-    if (outcome.status === 'terminal') return anonymous(outcome.hint)
+    if (outcome.status === 'terminal') return anonymous(outcome.hint, framedNow(snapshot.framed))
     snapshot = await args.load()
     if (snapshot.unavailable) throw new SessionRenewalUnavailable(args.domain)
   }
   return snapshot.session == null
-    ? anonymous(snapshot.hint)
+    ? anonymous(snapshot.hint, framedNow(snapshot.framed))
     : { kind: 'session', session: snapshot.session }
 }

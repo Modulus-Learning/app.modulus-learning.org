@@ -99,6 +99,7 @@ describe('session-changed interstitial', () => {
     await act(async () => {
       try {
         await sendWithRenewal({
+          domain: 'user',
           send,
           reusable: true,
           expected: { domain: 'user', userId: 'u1' },

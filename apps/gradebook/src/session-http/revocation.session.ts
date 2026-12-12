@@ -6,6 +6,7 @@ import {
   callGetFn,
   callPostFn,
   endSessionRow,
+  expiredLearnerSession,
   LEARNER,
   learnerSession,
   rawSetCookies,
@@ -17,7 +18,8 @@ import {
 
 // Revocation over HTTP (revocable-sessions spec, Testing: the first two
 // cases). A copied cookie stops working once its session ends, whatever its
-// own expiry says.
+// own expiry says. The last describe follows such a learner to the recovery
+// the spec's table chooses (plan Phase 8).
 
 const learner = { domain: 'user', userId: LEARNER.id }
 
@@ -105,5 +107,69 @@ describe('revocation over HTTP', () => {
     )
     expect(read.status).toBe(401)
     expect(read.headers.get(BOUNDARY_HEADER)).toBe('unauthorized')
+  })
+})
+
+const RELAUNCH = 'Please relaunch the activity from'
+
+describe('recovery over HTTP', () => {
+  test('a revoked session inside the Canvas frame renders relaunch, not a redirect to sign-in', async () => {
+    const { token, sid } = await learnerSession()
+    await endSessionRow(sid)
+
+    const response = await request('/dashboard', {
+      headers: { cookie: `user_session=${token}`, 'sec-fetch-dest': 'iframe' },
+    })
+    const html = await response.text()
+
+    expect(response.headers.get('location')).toBeNull()
+    expect(html).toContain(RELAUNCH)
+    expect(html).not.toContain('callbackUrl')
+  })
+
+  test('the same revoked session at top level is sent to sign-in', async () => {
+    const { token, sid } = await learnerSession()
+    await endSessionRow(sid)
+
+    const response = await request('/dashboard', { headers: { cookie: `user_session=${token}` } })
+
+    expect([302, 307]).toContain(response.status)
+    expect(response.headers.get('location')).toMatch(/^\/sign-in\?callbackUrl=%2Fdashboard/)
+  })
+
+  test('an expired LTI session with only its refresh cookie: the page sends it to renewal', async () => {
+    const { refresh } = await expiredLearnerSession('lti')
+
+    const response = await request('/dashboard', { headers: { cookie: `user_refresh=${refresh}` } })
+
+    expect([302, 307]).toContain(response.status)
+    expect(response.headers.get('location')).toMatch(/^\/auth\/renew\?/)
+  })
+
+  // The browser half, what this outcome renders at top level, is the jsdom
+  // case in host-tanstack-start's `session-bootstrap.test.tsx`: relaunch with
+  // a sign-in link.
+  test('renewal answers terminal with the lti hint and sets no cookie', async () => {
+    const { sid, refresh } = await expiredLearnerSession('lti')
+    const row = () =>
+      withDatabase(async (db) => {
+        const { rows } = await db.query(
+          'SELECT generation, ended_at, end_reason FROM user_sessions WHERE id = $1',
+          [sid]
+        )
+        return rows[0]
+      })
+    const before = await row()
+
+    const renewal = await callPostFn('renewUserSession', {}, `user_refresh=${refresh}`)
+    const body = await renewal.text()
+
+    expect(renewal.status).toBe(200)
+    expect(body).toContain('terminal')
+    expect(body).toContain('lti')
+    expect(rawSetCookies(renewal).filter((h) => h.startsWith('user_'))).toEqual([])
+    // An expired token supplies the hint and nothing else: the row is untouched.
+    expect(await row()).toEqual(before)
+    expect(before).toMatchObject({ generation: 1, ended_at: null })
   })
 })

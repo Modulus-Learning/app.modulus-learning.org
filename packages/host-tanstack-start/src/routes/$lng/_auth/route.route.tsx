@@ -8,8 +8,10 @@ import {
 import { i18nConfig } from '@/i18n/i18n-config'
 import { localeOutputRewrite } from '@/i18n/locale-rewrite'
 import { pageHead } from '@/lib/head'
-import { ssrRecoveryHref } from '@/lib/session/bootstrap'
+import { signInHref, ssrRecoveryHref } from '@/lib/session/bootstrap'
 import { renewInBrowser } from '@/lib/session/browser-renewal'
+import { recoveryFor } from '@/lib/session/recovery'
+import { SessionEndedError } from '@/lib/session/replay'
 import { resolveGuardedSession } from '@/lib/session/route-guard'
 import { SessionGuardError } from '@/lib/session/session-retry'
 import { getUserSessionFn } from '@/modules/app/session/session-state'
@@ -23,8 +25,10 @@ const REQUIRED_ABILITY: Array<[RegExp, string]> = [
 
 /**
  * The signed-in learner/instructor area (`/dashboard/**`, `/account`). Replaces
- * the Next `withUserAuth` proxy layer: an anonymous visitor goes to sign-in
- * with a callback; a signed-in user without the ability goes home. An expired
+ * the Next `withUserAuth` proxy layer: a visitor without a session gets the
+ * recovery decision (a framed one sees the relaunch view, any other goes to
+ * sign-in with a callback and `?ended=` when there is something to explain);
+ * a signed-in user without the ability goes home. An expired
  * but renewable session renews in place on client navigation, or via the
  * bootstrap page on a server render (spec: Authentication And Sessions, item 5).
  */
@@ -55,16 +59,25 @@ export const createRoute = <TPath extends keyof FileRoutesByPath>(path: TPath) =
 
       const required = REQUIRED_ABILITY.find(([pattern]) => pattern.test(clean))?.[1]
       if (decision.kind === 'anonymous') {
-        throw redirect({
-          href: `${localePrefix}/sign-in?callbackUrl=${encodeURIComponent(path)}`,
+        const recovery = recoveryFor({
+          domain: 'user',
+          framed: decision.framed,
+          hint: decision.hint,
         })
+        // Inside the Canvas frame sign-in is a dead end: the error component
+        // renders the relaunch view instead of a redirect.
+        if (recovery === 'relaunch') {
+          throw new SessionEndedError('terminal', decision.hint, 'user', recovery)
+        }
+        throw redirect({ href: `${localePrefix}${signInHref('user', path, recovery)}` })
       }
       if (required != null && !decision.session.abilities.includes(required)) {
         throw redirect({ href: localePrefix || '/' })
       }
       return { session: decision.session }
     },
-    // A transient renewal failure: manual retry, not sign-in (review R3).
+    // A transient renewal failure: manual retry, not sign-in (review R3). A
+    // framed visitor without a session: the relaunch view.
     errorComponent: SessionGuardError,
     loader: ({ context }) => ({ session: (context as RouteContext).session }),
     head: ({ matches }) =>

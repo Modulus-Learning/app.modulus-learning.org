@@ -82,6 +82,7 @@ const sessionBoundary = <TSession>(
         sendContext: { expectedPrincipal: expected },
         fetch: (input, init) =>
           sendWithRenewal({
+            domain,
             send: () => fetch(input, init),
             reusable: isReusableBody(input, init),
             expected,

@@ -21,6 +21,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 export type CapturedRouteOptions = {
   validateSearch?: unknown
   loaderDeps?: unknown
+  beforeLoad?: unknown
   loader?: unknown
   errorComponent?: ComponentType<ErrorComponentProps>
 }
@@ -37,14 +38,15 @@ export const unmountRoute = () => {
 }
 
 /**
- * Mounts `options` at `path` (the leaf renders "page") and loads `url`.
- * Returns the rendered text.
+ * Mounts `options` at `path` (the leaf renders "page") beside two sign-in
+ * pages a guard may redirect to ("learner sign-in", "admin sign-in"), and
+ * loads `url`. Returns the rendered text and the router.
  */
-export const mountRoute = async (
+export const mountRouteWithRouter = async (
   options: CapturedRouteOptions,
   path: string,
   url: string
-): Promise<string> => {
+) => {
   const rootRoute = createRootRoute({ component: () => createElement(Outlet) })
   const leaf = createRoute({
     // biome-ignore lint/suspicious/noExplicitAny: the captured options are the module's own, typed against its file route
@@ -53,8 +55,18 @@ export const mountRoute = async (
     path,
     component: () => createElement('p', null, 'page'),
   })
+  const signIn = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/sign-in',
+    component: () => createElement('p', null, 'learner sign-in'),
+  })
+  const adminSignIn = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/admin/sign-in',
+    component: () => createElement('p', null, 'admin sign-in'),
+  })
   const router = createRouter({
-    routeTree: rootRoute.addChildren([leaf]),
+    routeTree: rootRoute.addChildren([leaf, signIn, adminSignIn]),
     history: createMemoryHistory({ initialEntries: [url] }),
   })
   const container = document.createElement('div')
@@ -67,5 +79,12 @@ export const mountRoute = async (
   await act(async () => {
     await router.load()
   })
-  return container.textContent ?? ''
+  return { text: () => container.textContent ?? '', router }
 }
+
+/** `mountRouteWithRouter`, returning only the rendered text. */
+export const mountRoute = async (
+  options: CapturedRouteOptions,
+  path: string,
+  url: string
+): Promise<string> => (await mountRouteWithRouter(options, path, url)).text()

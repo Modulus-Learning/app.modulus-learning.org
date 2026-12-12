@@ -19,7 +19,9 @@ import type { RenewalOutcome } from './renewal'
 // Client navigation into a protected layout whose access token has expired
 // but whose refresh cookie remains (review R3). The guard is the one the real
 // `_auth` / `_authed` layouts use, wired the same way: a transient renewal
-// failure renders the manual retry, a terminal one redirects to sign-in.
+// failure renders the manual retry, a terminal one redirects to sign-in. The
+// recovery decision a terminal end takes in the real layouts (relaunch when
+// framed or after an LTI session) is covered in `routes/recovery-guards.test.tsx`.
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 

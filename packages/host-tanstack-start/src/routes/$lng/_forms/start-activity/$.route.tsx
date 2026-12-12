@@ -9,6 +9,8 @@ import { localeOutputRewrite } from '@/i18n/locale-rewrite'
 import { DEFAULT_SCOPE_ID } from '@/lib/default-scope'
 import { ssrRecoveryHref } from '@/lib/session/bootstrap'
 import { renewInBrowser } from '@/lib/session/browser-renewal'
+import { recoveryFor } from '@/lib/session/recovery'
+import { SessionEndedError } from '@/lib/session/replay'
 import { resolveGuardedSession } from '@/lib/session/route-guard'
 import { SessionGuardError } from '@/lib/session/session-retry'
 import { extractActivityLaunchParameters } from '@/modules/app/activity/launch-url'
@@ -34,8 +36,9 @@ export const createRoute = <TPath extends keyof FileRoutesByPath>(path: TPath) =
       }
 
       // Anonymous and renewable sessions are decided here, before the business
-      // function runs (review R5): an anonymous visitor gets `needs_user`; an
-      // expired session renews — through the bootstrap on a server render.
+      // function runs (review R5): an anonymous visitor gets `needs_user`,
+      // unless an LTI session just ended, which shows relaunch; an expired
+      // session renews — through the bootstrap on a server render.
       const decision = await resolveGuardedSession({
         domain: 'user',
         load: () => getUserSessionFn(),
@@ -45,6 +48,14 @@ export const createRoute = <TPath extends keyof FileRoutesByPath>(path: TPath) =
       if (decision.kind === 'ssr-recovery') {
         const visible = localeOutputRewrite(new URL(location.href, 'http://internal'))
         throw redirect({ href: ssrRecoveryHref('user', `${visible.pathname}${visible.search}`) })
+      }
+      if (decision.kind === 'anonymous' && decision.hint?.origin === 'lti') {
+        throw new SessionEndedError(
+          'terminal',
+          decision.hint,
+          'user',
+          recoveryFor({ domain: 'user', framed: decision.framed, hint: decision.hint })
+        )
       }
       if (decision.kind === 'anonymous') {
         const result: StartActivityResult = { status: 'needs_user', message: 'Needs user.' }

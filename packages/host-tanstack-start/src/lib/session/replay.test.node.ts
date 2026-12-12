@@ -21,7 +21,7 @@ const signalled = (signal: 'renew' | 'changed', status = signal === 'renew' ? 40
 const setup = (
   responses: Array<Response | Error>,
   outcome: RenewalOutcome = { status: 'renewed', principal: A },
-  options: { reusable?: boolean; expected?: Principal | null } = {}
+  options: { reusable?: boolean; expected?: Principal | null; domain?: 'user' | 'admin' } = {}
 ) => {
   const queue = [...responses]
   const send = vi.fn(async () => {
@@ -34,6 +34,7 @@ const setup = (
   const flagChanged = vi.fn()
   const run = () =>
     sendWithRenewal({
+      domain: options.domain ?? 'user',
       send,
       renew,
       flagChanged,

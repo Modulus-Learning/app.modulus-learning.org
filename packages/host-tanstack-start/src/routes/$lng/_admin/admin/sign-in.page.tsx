@@ -1,16 +1,22 @@
 import { useParams } from '@tanstack/react-router'
 
-import { Container, ScrollToTop, Section } from '@infonomic/uikit/react'
+import { Alert, Container, ScrollToTop, Section } from '@infonomic/uikit/react'
 
-import { Image } from '@/framework/index'
+import { Image, useSearchParams } from '@/framework/index'
+import { RECOVERY_MESSAGES } from '@/lib/session/recovery'
 import { SignInForm } from '@/modules/admin/session/components/sign-in-form'
 import { AdminAppBarPublic } from '@/ui/components/admin/admin-app-bar-public'
 import { AdminFooter } from '@/ui/components/admin/admin-footer'
 import logoBlack from '../../../../images/logo/modulus-logo-symbol-black.svg'
 import logoWhite from '../../../../images/logo/modulus-logo-symbol-white.svg'
 
+/**
+ * Admin sign-in. `?ended=replay` (plan Decision 11) explains that the session
+ * was ended for security reasons: a refresh token was presented twice.
+ */
 export const Page = function AdminSignInPage() {
   const { lng } = useParams({ strict: false })
+  const endedByReplay = useSearchParams().get('ended') === 'replay'
   return (
     <div className="layout-container root flex min-h-screen flex-col">
       <AdminAppBarPublic lng={lng} />
@@ -32,6 +38,11 @@ export const Page = function AdminSignInPage() {
                   alt="Modulus"
                 />
               </div>
+              {endedByReplay && (
+                <Alert intent="warning" className="mb-4 sm:max-w-[400px]">
+                  {RECOVERY_MESSAGES['sign-in-after-replay']}
+                </Alert>
+              )}
               <SignInForm />
             </div>
           </Container>

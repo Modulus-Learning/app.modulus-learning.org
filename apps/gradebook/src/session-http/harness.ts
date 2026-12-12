@@ -195,6 +195,41 @@ export const bumpSessionVersion = (accountId: string) =>
     }
   })
 
+/**
+ * A learner refresh token signed with the fixture key, as core would mint one
+ * for session `sid` at generation `gen`. `exp` is an absolute epoch second.
+ */
+export const refreshToken = (claims: { sid: string; gen: number; origin: string; exp: number }) =>
+  accessToken(
+    {
+      typ: 'refresh',
+      dom: 'user',
+      sid: claims.sid,
+      gen: claims.gen,
+      user_id: LEARNER.id,
+      origin: claims.origin,
+    },
+    claims.exp
+  )
+
+/**
+ * A learner session row of `origin` whose access and refresh lifetimes have
+ * both passed, with the refresh token core would have issued for it. Only the
+ * refresh cookie remains in a browser by then.
+ */
+export const expiredLearnerSession = async (origin: string) => {
+  const sid = randomUUID()
+  await withDatabase((db) =>
+    db.query(
+      `INSERT INTO user_sessions (id, user_id, origin, remember_me, session_version, expires_at, refresh_expires_at)
+       SELECT $1, id, $2, false, session_version, now() - interval '2 minutes', now() - interval '1 minute'
+       FROM users WHERE id = $3`,
+      [sid, origin, LEARNER.id]
+    )
+  )
+  return { sid, refresh: await refreshToken({ sid, gen: 1, origin, exp: expiredAt() }) }
+}
+
 /** The `sid` claim of an access token (unverified: tests read their own tokens). */
 export const sidOf = (token: string): string =>
   JSON.parse(Buffer.from(token.split('.')[1] as string, 'base64url').toString()).sid

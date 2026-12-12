@@ -23,14 +23,19 @@ const snap = (fields: Partial<Snapshot>): Snapshot => ({
   ...fields,
 })
 
-const run = (snapshots: Array<Partial<Snapshot>>, outcome: RenewalOutcome, isServer = false) => {
+const run = (
+  snapshots: Array<Partial<Snapshot>>,
+  outcome: RenewalOutcome,
+  isServer = false,
+  framed?: () => boolean
+) => {
   const queue = snapshots.map(snap)
   const load = vi.fn(async () => queue.shift() ?? snap({}))
   const renew = vi.fn(async () => outcome)
   return {
     load,
     renew,
-    decision: resolveGuardedSession({ domain: 'user', load, renew, isServer }),
+    decision: resolveGuardedSession({ domain: 'user', load, renew, isServer, framed }),
   }
 }
 
@@ -43,7 +48,7 @@ describe('resolveGuardedSession', () => {
 
   test('no session and nothing to renew → anonymous', async () => {
     const { decision, renew } = run([{ session: null, renewable: false }], { status: 'terminal' })
-    expect(await decision).toEqual({ kind: 'anonymous' })
+    expect(await decision).toEqual({ kind: 'anonymous', framed: false })
     expect(renew).not.toHaveBeenCalled()
   })
 
@@ -71,7 +76,7 @@ describe('resolveGuardedSession', () => {
 
   test('renewable in the browser, terminal → anonymous', async () => {
     const { decision } = run([{ session: null, renewable: true }], { status: 'terminal' })
-    expect(await decision).toEqual({ kind: 'anonymous' })
+    expect(await decision).toEqual({ kind: 'anonymous', framed: false })
   })
 
   test('renewable in the browser, transient → SessionRenewalUnavailable, renewed once', async () => {
@@ -95,7 +100,7 @@ describe('resolveGuardedSession', () => {
 
   test('an anonymous snapshot carries its hint', async () => {
     const { decision } = run([{ hint: { origin: 'lti' } }], { status: 'terminal' })
-    expect(await decision).toEqual({ kind: 'anonymous', hint: { origin: 'lti' } })
+    expect(await decision).toEqual({ kind: 'anonymous', hint: { origin: 'lti' }, framed: false })
   })
 
   test("a terminal renewal during client navigation returns the renewal's hint, not the snapshot's", async () => {
@@ -105,6 +110,7 @@ describe('resolveGuardedSession', () => {
     })
     expect(await decision).toEqual({
       kind: 'anonymous',
+      framed: false,
       hint: { origin: 'other', cause: 'replay' },
     })
     expect(load).toHaveBeenCalledOnce()
@@ -116,6 +122,30 @@ describe('resolveGuardedSession', () => {
       principal,
     })
     await expect(decision).rejects.toBeInstanceOf(SessionRenewalUnavailable)
+  })
+})
+
+describe('resolveGuardedSession framing for the recovery decision', () => {
+  test("a server render takes the snapshot's framing (Sec-Fetch-Dest), not the browser check", async () => {
+    const browserCheck = vi.fn(() => false)
+    const { decision } = run([{ framed: true }], { status: 'terminal' }, true, browserCheck)
+    expect(await decision).toEqual({ kind: 'anonymous', framed: true })
+    expect(browserCheck).not.toHaveBeenCalled()
+  })
+
+  test("client navigation takes the browser's framing: the snapshot came from a plain fetch", async () => {
+    const { decision } = run([{ framed: false }], { status: 'terminal' }, false, () => true)
+    expect(await decision).toEqual({ kind: 'anonymous', framed: true })
+  })
+
+  test('a terminal renewal in the browser carries the browser framing and the renewal hint', async () => {
+    const { decision } = run(
+      [{ renewable: true }],
+      { status: 'terminal', hint: { origin: 'lti' } },
+      false,
+      () => true
+    )
+    expect(await decision).toEqual({ kind: 'anonymous', hint: { origin: 'lti' }, framed: true })
   })
 })
 

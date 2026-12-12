@@ -4,6 +4,8 @@ import { LoaderRing } from '@infonomic/uikit/react'
 
 import { type BootstrapStep, bootstrapStep } from './bootstrap'
 import { renewInBrowser } from './browser-renewal'
+import { isFramed } from './recovery'
+import { RelaunchView } from './relaunch-view'
 import { SessionRetryView } from './session-retry'
 import type { SessionDomain } from './principal'
 import type { RenewalOutcome } from './renewal'
@@ -12,14 +14,6 @@ import type { RenewalOutcome } from './renewal'
 // inside the component would re-create `attempt` on every render and re-run the
 // renewal effect after the first state update (a second renewal call).
 const replaceLocation = (href: string) => window.location.replace(href)
-
-const isFramed = () => {
-  try {
-    return window.top !== window.self
-  } catch {
-    return true // a cross-origin parent: we are framed
-  }
-}
 
 /**
  * The chromeless renewal bootstrap page body (`/auth/renew`, `/admin/renew`).
@@ -52,16 +46,8 @@ export function SessionBootstrap({
     void attempt()
   }, [attempt])
 
-  if (step?.kind === 'session-unavailable') {
-    return (
-      <main className="p-8" role="alert">
-        <h1 className="text-xl font-semibold">Session unavailable</h1>
-        <p className="mt-2">
-          Your Modulus session could not be restored in this window. Please relaunch the activity
-          from Canvas.
-        </p>
-      </main>
-    )
+  if (step?.kind === 'relaunch') {
+    return <RelaunchView signInHref={step.signInHref} />
   }
 
   if (step?.kind === 'retry') {
