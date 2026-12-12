@@ -199,3 +199,120 @@ describe('OAuth callback', () => {
     })
   })
 })
+
+describe('OAuth callback state check', () => {
+  const encodeState = (value: unknown) =>
+    encodeURIComponent(Buffer.from(JSON.stringify(value)).toString('base64'))
+
+  // Nothing may happen past the check: no code exchange, no core command
+  // (sign-in or account link), no session cookie.
+  const expectRefusedBeforeExchange = (response: Response) => {
+    expect(response.status).toBe(307)
+    expect(response.headers.get('location')).toMatch(
+      /error=oauth_error|^https:\/\/gradebook\.test\/$/
+    )
+    expect(fetch).not.toHaveBeenCalled()
+    expect(mocks.getToken).not.toHaveBeenCalled()
+    expect(mocks.getCoreCommands).not.toHaveBeenCalled()
+    expect(mocks.signInGithub).not.toHaveBeenCalled()
+    expect(mocks.signInGoogle).not.toHaveBeenCalled()
+    expect(mocks.setCookie).not.toHaveBeenCalled()
+  }
+
+  describe('github', () => {
+    const callback = (query: string) =>
+      handleGithubCallback(
+        new Request(`https://gradebook.test/routes/oauth/github?source=/sign-in&${query}`)
+      )
+
+    test.each([
+      ['no cookie and no state', undefined, 'code=code-1'],
+      ['an empty cookie and an empty state', '', 'code=code-1&state='],
+      ['a cookie with an empty nonce and an empty state', ':1', 'code=code-1&state='],
+      ['a valid cookie and no state', encodeOAuthStateCookie(CSRF, true), 'code=code-1'],
+      [
+        'a valid cookie and an empty state',
+        encodeOAuthStateCookie(CSRF, true),
+        'code=code-1&state=',
+      ],
+      [
+        'a valid cookie and a different state',
+        encodeOAuthStateCookie(CSRF, true),
+        `code=code-1&state=${'f'.repeat(32)}`,
+      ],
+      [
+        'a valid cookie and a shorter state',
+        encodeOAuthStateCookie(CSRF, true),
+        `code=code-1&state=${CSRF.slice(1)}`,
+      ],
+      ['no cookie, no state and no code', undefined, ''],
+    ])('refuses %s', async (_label, cookie, query) => {
+      mocks.getCookie.mockReturnValue(cookie)
+      expectRefusedBeforeExchange(await callback(query))
+    })
+
+    test('accepts a legacy nonce-only cookie, with Remember me false', async () => {
+      mocks.getCookie.mockReturnValue(CSRF)
+      const response = await callback(`code=code-1&state=${CSRF}`)
+      expect(response.status).toBe(307)
+      expect(mocks.signInGithub.mock.calls[0]?.[1]).toMatchObject({ remember_me: false })
+    })
+  })
+
+  describe('google', () => {
+    const callback = (state: string) =>
+      handleGoogleCallback(
+        new Request(`https://gradebook.test/routes/oauth/google?code=code-1&state=${state}`)
+      )
+
+    test.each([
+      ['state without a csrfToken and no cookie', undefined, encodeState({ source: '/sign-in' })],
+      [
+        'an empty csrfToken and a cookie with an empty nonce',
+        ':0',
+        encodeState({ source: '/sign-in', csrfToken: '' }),
+      ],
+      [
+        'a csrfToken that is not a string',
+        encodeOAuthStateCookie(CSRF, true),
+        encodeState({ source: '/sign-in', csrfToken: 12345 }),
+      ],
+      [
+        'a source that is not a string',
+        encodeOAuthStateCookie(CSRF, true),
+        encodeState({ source: { href: '/x' }, csrfToken: CSRF }),
+      ],
+      [
+        'state that is not JSON',
+        encodeOAuthStateCookie(CSRF, true),
+        encodeURIComponent(Buffer.from('not-json').toString('base64')),
+      ],
+      ['state that is JSON null', encodeOAuthStateCookie(CSRF, true), encodeState(null)],
+      [
+        'a valid csrfToken and no cookie',
+        undefined,
+        encodeState({ source: '/sign-in', csrfToken: CSRF }),
+      ],
+      [
+        'a valid csrfToken and an empty cookie',
+        '',
+        encodeState({ source: '/sign-in', csrfToken: CSRF }),
+      ],
+      [
+        'a valid csrfToken and a different cookie nonce',
+        encodeOAuthStateCookie('f'.repeat(32), true),
+        encodeState({ source: '/sign-in', csrfToken: CSRF }),
+      ],
+    ])('refuses %s', async (_label, cookie, state) => {
+      mocks.getCookie.mockReturnValue(cookie)
+      expectRefusedBeforeExchange(await callback(state))
+    })
+
+    test('accepts a legacy nonce-only cookie, with Remember me false', async () => {
+      mocks.getCookie.mockReturnValue(CSRF)
+      const response = await callback(encodeState({ source: '/sign-in', csrfToken: CSRF }))
+      expect(response.status).toBe(307)
+      expect(mocks.signInGoogle.mock.calls[0]?.[1]).toMatchObject({ remember_me: false })
+    })
+  })
+})

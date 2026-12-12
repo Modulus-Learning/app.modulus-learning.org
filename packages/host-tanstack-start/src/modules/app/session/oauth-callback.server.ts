@@ -1,3 +1,5 @@
+import { timingSafeEqual } from 'node:crypto'
+
 import { getCookie, setCookie } from '@tanstack/react-start/server'
 
 import { google } from 'googleapis'
@@ -10,7 +12,7 @@ import { safeCallbackPath } from '@/lib/safe-redirect'
 import { getServerLogger } from '@/lib/server-logger'
 import { getUserSessionState } from '@/lib/session/context'
 import { sessionCookieWrites, type TokenPair } from '@/lib/session/cookies'
-import { decodeOAuthStateCookie } from './oauth-state'
+import { decodeOAuthStateCookie, type OAuthStateCookie } from './oauth-state'
 
 /**
  * OAuth callback handling for the TanStack Start host, ported from the Next
@@ -30,6 +32,39 @@ interface GoogleOAuthState {
 }
 
 type Provider = 'github' | 'google'
+
+/**
+ * The browser-bound state check (RFC 6749 §10.12), stated positively: the
+ * state cookie must hold a non-empty nonce, the provider must return a
+ * non-empty string, and the two must be equal. Two absent values never match.
+ */
+const stateMatches = (cookie: OAuthStateCookie | undefined, presented: unknown): boolean => {
+  if (cookie == null || cookie.csrf === '') return false
+  if (typeof presented !== 'string' || presented === '') return false
+  const expected = Buffer.from(cookie.csrf)
+  const actual = Buffer.from(presented)
+  return expected.length === actual.length && timingSafeEqual(expected, actual)
+}
+
+/**
+ * Decodes the Google `state` parameter (base64 JSON written by
+ * `googleAuthorizeUrl`). Returns undefined for anything else, so a malformed
+ * state is refused rather than thrown or trusted by a cast.
+ */
+const decodeGoogleState = (state: string): GoogleOAuthState | undefined => {
+  let value: unknown
+  try {
+    value = JSON.parse(Buffer.from(state, 'base64').toString('utf-8'))
+  } catch {
+    return undefined
+  }
+  if (value == null || typeof value !== 'object') return undefined
+  const { csrfToken, source, callbackUrl } = value as Record<string, unknown>
+  if (typeof csrfToken !== 'string' || csrfToken === '') return undefined
+  if (typeof source !== 'string') return undefined
+  if (callbackUrl != null && typeof callbackUrl !== 'string') return undefined
+  return { csrfToken, source, ...(callbackUrl != null ? { callbackUrl } : {}) }
+}
 
 const welcomeDestination = (callbackUrl: string | null) =>
   callbackUrl != null && callbackUrl !== '/'
@@ -175,7 +210,9 @@ export const handleGithubCallback = async (request: Request): Promise<Response> 
     return redirectTo(request, errorReturn)
   }
 
-  if (code != null && state !== stateCookie?.csrf) {
+  // Checked whether or not a code came back: nothing is exchanged or linked
+  // without a matching, browser-bound state.
+  if (!stateMatches(stateCookie, state)) {
     logger.error({
       github_oauth: {
         error: 'state mismatch',
@@ -223,9 +260,17 @@ export const handleGoogleCallback = async (request: Request): Promise<Response> 
     return redirectTo(request, '/')
   }
 
-  const decodedState = JSON.parse(
-    Buffer.from(state, 'base64').toString('utf-8')
-  ) as GoogleOAuthState
+  const decodedState = decodeGoogleState(state)
+  if (decodedState == null) {
+    logger.error({
+      google_oauth: {
+        error: 'state invalid',
+        message: 'state invalid in google oauth callback',
+        method: 'GET',
+      },
+    })
+    return redirectTo(request, '/')
+  }
   const errorReturn = `${decodedState.source}?error=oauth_error`
 
   if (error != null) {
@@ -239,7 +284,7 @@ export const handleGoogleCallback = async (request: Request): Promise<Response> 
     return redirectTo(request, errorReturn)
   }
 
-  if (code != null && decodedState.csrfToken !== stateCookie?.csrf) {
+  if (!stateMatches(stateCookie, decodedState.csrfToken)) {
     logger.error({
       google_oauth: {
         error: 'state csrf mismatch',
