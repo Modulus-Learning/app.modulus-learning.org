@@ -68,6 +68,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conname = 'user_sessions_user_id_users_id_fk'
+          AND conrelid = '"public"."user_sessions"'::regclass
     ) THEN
         ALTER TABLE "user_sessions" ADD CONSTRAINT "user_sessions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;
     END IF;
@@ -75,6 +76,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conname = 'admin_sessions_admin_user_id_admin_users_id_fk'
+          AND conrelid = '"public"."admin_sessions"'::regclass
     ) THEN
         ALTER TABLE "admin_sessions" ADD CONSTRAINT "admin_sessions_admin_user_id_admin_users_id_fk" FOREIGN KEY ("admin_user_id") REFERENCES "public"."admin_users"("id") ON DELETE cascade ON UPDATE no action;
     END IF;
