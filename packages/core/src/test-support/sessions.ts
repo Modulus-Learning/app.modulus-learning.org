@@ -53,9 +53,25 @@ export type SessionKitOptions = {
 
 export type SessionKit = Awaited<ReturnType<typeof createSessionKit>>
 
+/** A captured log entry, with the core logger's `extra` fields lifted to the top. */
+export type LoggedEntry = Record<string, unknown>
+
 export const createSessionKit = async (h: TestHarness, opts: SessionKitOptions = {}) => {
   const jwt: TestJwt = await createTestJwt()
-  const logger = createCoreLogger({ pinoLogger: pino({ level: 'silent' }) })
+  // Everything at info and above is kept in memory, never printed, so tests
+  // can assert which session events were logged and when.
+  const events: LoggedEntry[] = []
+  const logger = createCoreLogger({
+    pinoLogger: pino(
+      { level: 'info' },
+      {
+        write: (chunk: string) => {
+          const entry = JSON.parse(chunk)
+          events.push({ ...entry, ...(entry.extra ?? {}) })
+        },
+      }
+    ),
+  })
   const config = {
     jwt: jwt.config,
     sessions: { ...SESSION_SETTINGS, userRefreshGraceSeconds: opts.graceSeconds ?? 30 },
@@ -85,6 +101,7 @@ export const createSessionKit = async (h: TestHarness, opts: SessionKitOptions =
     jwt,
     config,
     logger,
+    events,
     user: {
       binding: userBinding,
       store: realUserStore,
@@ -103,6 +120,10 @@ export const createSessionKit = async (h: TestHarness, opts: SessionKitOptions =
     },
   }
 }
+
+/** The session events of one kind the kit has captured, e.g. `session_all_ended`. */
+export const eventsNamed = (kit: SessionKit, name: string): LoggedEntry[] =>
+  kit.events.filter((entry) => entry.event === name)
 
 /** Wrap a store so every call it receives is recorded by name. */
 const recording = <T extends object>(real: T, calls: string[]): T =>

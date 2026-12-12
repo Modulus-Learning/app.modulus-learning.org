@@ -1,5 +1,5 @@
 import { BaseService, method } from '@/lib/base-service.js'
-import { inTransaction, type TXManager } from '@/lib/db-manager.js'
+import { afterCommit, inTransaction, type TXManager } from '@/lib/db-manager.js'
 import { ERR_ASSERTION } from '@/lib/errors.js'
 import { isSessionLive } from './decide-refresh.js'
 import { PendingSessionEvents, sessionEvents } from './events.js'
@@ -74,9 +74,10 @@ export class SessionRevoker<TAccount extends LockedAccount, TAccess> extends Bas
   /**
    * Increment the account's `session_version` and end every live session on
    * it (see `SessionStore.endLiveSessions` for what counts as live, and why a
-   * caller disabling the account calls this first). Runs inside the caller's transaction, after the caller has locked the
-   * account row, so the revocation commits or rolls back with the account
-   * change that caused it.
+   * caller disabling the account calls this first). Runs inside the caller's
+   * transaction, after the caller has locked the account row, so the
+   * revocation commits or rolls back with the account change that caused it.
+   * The `session_all_ended` event is logged only after that commit.
    */
   @method
   async endAllSessions(
@@ -94,13 +95,10 @@ export class SessionRevoker<TAccount extends LockedAccount, TAccess> extends Bas
       at: new Date(),
     })
 
-    // Logged before the caller commits: the caller owns the transaction.
-    sessionEvents.allEnded(this.logger, {
-      domain: this.binding.domain,
-      accountId,
-      reason,
-      ended: result.ended,
-    })
+    // Logged once the caller's transaction commits, and never if it rolls
+    // back: the caller owns the transaction.
+    const fields = { domain: this.binding.domain, accountId, reason, ended: result.ended }
+    afterCommit(() => sessionEvents.allEnded(this.logger, fields))
 
     return result
   }

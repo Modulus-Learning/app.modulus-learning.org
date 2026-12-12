@@ -9,7 +9,7 @@ import type { CoreUtils } from '@/lib/utils.js'
 
 export type UserRecord = typeof users.$inferSelect
 export type UserInsert = typeof users.$inferInsert
-export type UserForUpdate = Pick<UserRecord, 'id' | 'vid' | 'email'>
+export type UserForUpdate = Pick<UserRecord, 'id' | 'vid' | 'email' | 'is_enabled'>
 
 export type UserRecordWithRoles = Pick<
   UserRecord,
@@ -259,7 +259,7 @@ export class UserMutations extends BaseService {
   async getUserForUpdate(id: string): Promise<UserForUpdate | undefined> {
     const [adminUser] = await this.db
       .get()
-      .select({ id: users.id, vid: users.vid, email: users.email })
+      .select({ id: users.id, vid: users.vid, email: users.email, is_enabled: users.is_enabled })
       .from(users)
       .for('update')
       .where(eq(users.id, id))

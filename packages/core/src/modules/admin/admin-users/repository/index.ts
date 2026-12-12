@@ -13,7 +13,7 @@ import type { CoreUtils } from '@/lib/utils.js'
 
 export type AdminUserRecord = typeof adminUsers.$inferSelect
 export type AdminUserInsert = typeof adminUsers.$inferInsert
-export type AdminUserForUpdate = Pick<AdminUserRecord, 'id' | 'vid' | 'email'>
+export type AdminUserForUpdate = Pick<AdminUserRecord, 'id' | 'vid' | 'email' | 'is_enabled'>
 
 export type AdminUserRecordWithRoles = Pick<
   AdminUserRecord,
@@ -242,7 +242,12 @@ export class AdminUserMutations extends BaseService {
   async getAdminUserForUpdate(id: string): Promise<AdminUserForUpdate | undefined> {
     const [adminUser] = await this.db
       .get()
-      .select({ id: adminUsers.id, vid: adminUsers.vid, email: adminUsers.email })
+      .select({
+        id: adminUsers.id,
+        vid: adminUsers.vid,
+        email: adminUsers.email,
+        is_enabled: adminUsers.is_enabled,
+      })
       .from(adminUsers)
       .for('update')
       .where(eq(adminUsers.id, id))

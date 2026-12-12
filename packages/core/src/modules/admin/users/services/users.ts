@@ -12,6 +12,7 @@ import type { AdminAuth } from '@/lib/auth.js'
 import type { TXManager } from '@/lib/db-manager.js'
 import type { Mailer } from '@/lib/email/services/mailer.js'
 import type { CoreLogger } from '@/lib/logger.js'
+import type { UserSessionRevoker } from '@/modules/app/session/services/session.js'
 import type { UserInsert, UserMutations, UserQueries } from '../repository/index.js'
 import type {
   AddUserResponse,
@@ -39,6 +40,7 @@ export class UserService extends BaseService {
   private mailer: Mailer
   private queries: UserQueries
   private mutations: UserMutations
+  private sessionRevoker: UserSessionRevoker
 
   constructor(deps: {
     logger: CoreLogger
@@ -46,12 +48,14 @@ export class UserService extends BaseService {
     mailer: Mailer
     queries: UserQueries
     mutations: UserMutations
+    app: { session: { sessionRevoker: UserSessionRevoker } }
   }) {
     super(deps.logger, 'admin', 'users')
     this.tx = deps.tx
     this.mailer = deps.mailer
     this.queries = deps.queries
     this.mutations = deps.mutations
+    this.sessionRevoker = deps.app.session.sessionRevoker
   }
 
   @method
@@ -83,10 +87,14 @@ export class UserService extends BaseService {
 
   /**
    * Clears a learner's LTI identity, as support recovery for a learner refused
-   * with ERR_LTI_IDENTITY_CONFLICT. The account and its data are unchanged.
-   * This reopens email-based linking for whichever eligible launch arrives
-   * first, and it neither ends sessions nor blocks the previous identity; see
-   * specs/2026-11-10-admin-lti-identity-unlink-plan.md.
+   * with ERR_LTI_IDENTITY_CONFLICT, or for an account linked to the wrong
+   * identity. The account's data is unchanged. When the conditional update
+   * changes the row, every session on the account ends in the same
+   * transaction: sessions created through that identity may belong to someone
+   * else. A no-op or a version conflict ends nothing. The previous identity is
+   * not blocked, and email-based linking reopens for whichever eligible launch
+   * arrives first; see specs/2026-11-10-admin-lti-identity-unlink-plan.md and
+   * specs/2026-12-11-revocable-sessions-spec.md.
    */
   @method
   async unlinkLtiIdentity(
@@ -103,18 +111,24 @@ export class UserService extends BaseService {
       return { changed: false, vid: current.vid }
     }
 
-    const updated = await this.mutations.unlinkLtiIdentity({
-      id: request.id,
-      vid: request.vid,
-      lti_iss: request.lti_iss,
-      lti_sub: request.lti_sub,
+    // The conditional update takes the account row lock first, which keeps
+    // the session lock order; the revocation runs only when it changed a row.
+    const updated = await this.tx.withTransaction(async () => {
+      const row = await this.mutations.unlinkLtiIdentity({
+        id: request.id,
+        vid: request.vid,
+        lti_iss: request.lti_iss,
+        lti_sub: request.lti_sub,
+      })
+      if (row != null) await this.sessionRevoker.endAllSessions(request.id)
+      return row
     })
     if (updated == null) {
       throw ERR_VERSION_CONFLICT({ message: 'Stale data - please refresh and try again' })
     }
 
-    // Operational audit event, emitted only for a confirmed changed row. The
-    // cleared values are the ones the conditional update matched.
+    // Operational audit event, emitted only for a confirmed changed row, after
+    // commit. The cleared values are the ones the conditional update matched.
     this.logger.info(
       {
         actor_admin_id: adminAuth.admin_id,
@@ -219,6 +233,13 @@ export class UserService extends BaseService {
         if (existingUser != null) {
           throw ERR_USER_EMAIL_CONFLICT({ message: 'Email address in use' })
         }
+      }
+
+      // A new password, or disabling an enabled account, ends every session
+      // (Decision 8). This runs before the update writes is_enabled = false:
+      // liveness is judged on the account row as it stands at the call.
+      if (updatedFields.password != null || (currentUser.is_enabled && !request.is_enabled)) {
+        await this.sessionRevoker.endAllSessions(request.id)
       }
 
       await this.mutations.updateUser(request.id, updatedFields)

@@ -13,6 +13,7 @@ import { setupTestHarness, type TestHarness } from '@/test-support/pg.js'
 import {
   adminSessionRow,
   createSessionKit,
+  eventsNamed,
   type SessionKit,
   seedAdmin,
   seedUser,
@@ -33,6 +34,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await h.truncateAll()
+  kit.events.length = 0
 })
 
 const issueUser = async () => {
@@ -360,5 +362,44 @@ describe('endAllSessions', () => {
     assert.equal(row?.session_version, 1)
     const live = await h.db.select().from(userSessions).where(eq(userSessions.user_id, account.id))
     assert.equal(live.length, 1)
+    assert.deepEqual(eventsNamed(kit, 'session_all_ended'), [], 'a rollback logs no event')
+  })
+
+  it('logs session_all_ended only once its caller commits', async () => {
+    const { account } = await issueUser()
+    let duringTransaction = -1
+
+    await h.tx.withTransaction(async () => {
+      await kit.user.store.lockAccount(account.id)
+      await kit.user.revoker.endAllSessions(account.id)
+      duringTransaction = eventsNamed(kit, 'session_all_ended').length
+    })
+
+    assert.equal(duringTransaction, 0, 'nothing is logged before the commit')
+    const logged = eventsNamed(kit, 'session_all_ended')
+    assert.equal(logged.length, 1)
+    assert.equal(logged[0]?.account_id, account.id)
+    assert.equal(logged[0]?.domain, 'user')
+    assert.equal(logged[0]?.reason, 'account_revoked')
+    assert.equal(logged[0]?.sessions_ended, 1)
+  })
+
+  it('logs nothing when an enclosing transaction rolls back after a savepoint commits', async () => {
+    const { account } = await issueUser()
+
+    await assert.rejects(
+      h.tx.withTransaction(async () => {
+        await h.tx.withTransaction(async () => {
+          await kit.user.store.lockAccount(account.id)
+          await kit.user.revoker.endAllSessions(account.id)
+        })
+        throw new Error('outer caller failed')
+      }),
+      /outer caller failed/
+    )
+
+    assert.deepEqual(eventsNamed(kit, 'session_all_ended'), [])
+    const [row] = await h.db.select().from(users).where(eq(users.id, account.id))
+    assert.equal(row?.session_version, 1)
   })
 })
