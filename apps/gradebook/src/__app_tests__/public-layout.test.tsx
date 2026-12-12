@@ -91,6 +91,33 @@ describe('learner home (public layout)', () => {
     expect(text).toContain("couldn't confirm that your session ended")
   })
 
+  // Checkpoint 9 review: an admin signs out during an outage, and the
+  // browser's separate learner cookie makes this layout's lookup fail too.
+  test('an unavailable learner snapshot at the unconfirmed destination still shows the notice', async () => {
+    mocks.getUserSessionFn.mockResolvedValue({
+      session: null,
+      renewable: false,
+      unavailable: true,
+      framed: false,
+    })
+    const text = await mountHome('/en/?signed_out=unconfirmed')
+    expect(text).toContain("We couldn't restore your session")
+    expect(text).toContain("couldn't confirm that your session ended")
+    expect(text).not.toContain('home')
+  })
+
+  test('an unavailable learner snapshot without the parameter shows only the retry view', async () => {
+    mocks.getUserSessionFn.mockResolvedValue({
+      session: null,
+      renewable: false,
+      unavailable: true,
+      framed: false,
+    })
+    const text = await mountHome('/en/')
+    expect(text).toContain("We couldn't restore your session")
+    expect(text).not.toContain("couldn't confirm")
+  })
+
   test('a plain visit shows no notice', async () => {
     const text = await mountHome('/en/')
     expect(text).toContain('home')

@@ -1,4 +1,4 @@
-import { createFileRoute, Outlet } from '@tanstack/react-router'
+import { createFileRoute, type ErrorComponentProps, Outlet } from '@tanstack/react-router'
 
 import { ScrollToTop } from '@infonomic/uikit/react'
 import { pageHead } from '@modulus-learning/host-tanstack-start/lib/head'
@@ -22,7 +22,7 @@ export const Route = createFileRoute('/$lng/_public')({
   staticData: { themeContext: 'public' },
   // An outage shows the retry view, never signed-out identity.
   loader: async () => requireAvailable(await getUserSessionFn()),
-  errorComponent: SessionGuardError,
+  errorComponent: PublicError,
   head: ({ matches }) => pageHead({}, matches),
   component: PublicLayout,
   notFoundComponent: () => (
@@ -41,6 +41,20 @@ function PublicChrome({ children }: { children: React.ReactNode }) {
       <SiteFooter lng={lng} />
       <ScrollToTop />
     </div>
+  )
+}
+
+/**
+ * The retry view, with the unconfirmed sign-out notice above it. An admin who
+ * signs out during an outage lands here; a separate learner cookie can make
+ * this layout's own lookup fail too, and the notice must not be lost with it.
+ */
+function PublicError(props: ErrorComponentProps) {
+  return (
+    <>
+      <SignedOutNotice className="mx-auto mt-4 w-full max-w-3xl" />
+      <SessionGuardError {...props} />
+    </>
   )
 }
 

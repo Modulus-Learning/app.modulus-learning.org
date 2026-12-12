@@ -207,6 +207,23 @@ describe('sign-in', () => {
 })
 
 describe('signInAfterPasswordChange', () => {
+  // Checkpoint 9 review: `lng` comes from the form, and the URL reaches
+  // `window.location.assign`. Only a configured locale becomes a prefix.
+  test.each(['/evil.test', '\\evil.test', '//evil.test', 'evil.test', 'fr', '', 'es/../..'])(
+    'a malformed or unknown locale (%j) falls back to the same-origin default',
+    (lng) => {
+      let thrown: unknown
+      try {
+        signInAfterPasswordChange('user', lng)
+      } catch (error) {
+        thrown = error
+      }
+      const url = (thrown as ServerRedirect).url
+      expect(url).toBe('/sign-in?ended=password')
+      expect(new URL(url, 'https://modulus.test').origin).toBe('https://modulus.test')
+    }
+  )
+
   test.each([
     ['user', 'en', '/sign-in?ended=password', 'user_session'],
     ['user', 'es', '/es/sign-in?ended=password', 'user_session'],

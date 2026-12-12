@@ -187,7 +187,11 @@ const SIGNED_OUT_UNCONFIRMED = `${SIGNED_OUT_PARAM}=${SIGNED_OUT_UNCONFIRMED_VAL
  */
 export const signInAfterPasswordChange = (domain: 'user' | 'admin', lng: string): never => {
   clearSession(domain)
-  const prefix = lng === i18nConfig.defaultLocale || lng === '' ? '' : `/${lng}`
+  // `lng` is a form field: only a configured locale becomes a path segment, so
+  // a value like `/evil.test` or `\\evil.test` can't make the redirect leave
+  // the site. Anything else falls back to the default locale (no prefix).
+  const configured = (i18nConfig.locales as readonly string[]).includes(lng)
+  const prefix = configured && lng !== i18nConfig.defaultLocale ? `/${lng}` : ''
   const page = domain === 'user' ? '/sign-in' : '/admin/sign-in'
   return redirect(`${prefix}${page}?ended=${ENDED_BY_PASSWORD}`)
 }
