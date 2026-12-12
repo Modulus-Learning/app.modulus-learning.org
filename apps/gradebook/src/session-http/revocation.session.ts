@@ -127,6 +127,28 @@ describe('recovery over HTTP', () => {
     expect(html).not.toContain('callbackUrl')
   })
 
+  // Checkpoint 8 review: the sign-in page's server HTML follows the request's
+  // own framing, not only the protected layouts'.
+  test('a direct sign-in request inside the Canvas frame renders relaunch, without the form', async () => {
+    // A plain visit: no `?ended=`, so only the request's framing can choose
+    // relaunch (with `ended=lti`, top level would show relaunch too).
+    const response = await request('/sign-in', { headers: { 'sec-fetch-dest': 'iframe' } })
+    const html = await response.text()
+
+    expect(response.status).toBe(200)
+    expect(html).toContain(RELAUNCH)
+    expect(html).not.toContain('name="password"')
+  })
+
+  test('the same sign-in request at top level renders the form', async () => {
+    const response = await request('/sign-in', { headers: { 'sec-fetch-dest': 'document' } })
+    const html = await response.text()
+
+    expect(response.status).toBe(200)
+    expect(html).toContain('name="password"')
+    expect(html).not.toContain(RELAUNCH)
+  })
+
   test('the same revoked session at top level is sent to sign-in', async () => {
     const { token, sid } = await learnerSession()
     await endSessionRow(sid)

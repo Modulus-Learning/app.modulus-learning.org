@@ -6,11 +6,20 @@
 import { act, createElement } from 'react'
 
 import { createRoot, type Root } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ framed: false, search: '', lng: 'en' }))
+const mocks = vi.hoisted(() => ({
+  framed: false,
+  search: '',
+  lng: 'en',
+  loaderData: undefined as { framed: boolean } | undefined,
+}))
 
-vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ lng: mocks.lng }) }))
+vi.mock('@tanstack/react-router', () => ({
+  useParams: () => ({ lng: mocks.lng }),
+  useLoaderData: () => mocks.loaderData,
+}))
 vi.mock('@infonomic/uikit/react', () => ({
   Alert: ({ children }: { children?: unknown }) =>
     createElement('div', { 'data-alert': true }, children as never),
@@ -43,6 +52,7 @@ beforeEach(() => {
   mocks.framed = false
   mocks.search = ''
   mocks.lng = 'en'
+  mocks.loaderData = undefined
 })
 afterEach(() => {
   act(() => root?.unmount())
@@ -105,5 +115,33 @@ describe('learner sign-in page', () => {
     const page = await render()
     expect(page.form()).not.toBeNull()
     expect(page.text()).toContain('Came from Canvas? Open the activity again from your course.')
+  })
+})
+
+// The server render (Checkpoint 8 review): no effect runs, so the first render
+// alone decides what a framed request's HTML shows.
+describe('learner sign-in page, first render', () => {
+  test("the loader's framing renders relaunch with no form, before any effect", () => {
+    mocks.loaderData = { framed: true }
+    mocks.search = '?ended=lti'
+    const html = renderToString(createElement(Page))
+    expect(html).toContain(RELAUNCH)
+    expect(html).not.toContain('data-sign-in')
+    expect(html).not.toContain('href=')
+  })
+
+  test('without framing the first render is the form', () => {
+    mocks.loaderData = { framed: false }
+    const html = renderToString(createElement(Page))
+    expect(html).toContain('data-sign-in')
+    expect(html).not.toContain(RELAUNCH)
+  })
+
+  test('the browser backstop does not unframe a page the loader found framed', async () => {
+    mocks.loaderData = { framed: true }
+    mocks.framed = false
+    const page = await render()
+    expect(page.text()).toContain(RELAUNCH)
+    expect(page.form()).toBeNull()
   })
 })

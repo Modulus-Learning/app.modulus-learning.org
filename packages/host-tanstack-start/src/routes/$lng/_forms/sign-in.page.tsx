@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useParams } from '@tanstack/react-router'
+import { useLoaderData, useParams } from '@tanstack/react-router'
 
 import { Alert, Container, Section } from '@infonomic/uikit/react'
 
@@ -10,6 +10,7 @@ import { RelaunchView } from '@/lib/session/relaunch-view'
 import { SignIn } from '@/modules/app/session/components/sign-in'
 import logoBlack from '../../../images/logo/modulus-logo-symbol-black.svg'
 import logoWhite from '../../../images/logo/modulus-logo-symbol-white.svg'
+import type { SignInLoaderData } from './sign-in.route'
 
 /** The same sign-in page without `?ended=`: the form itself, keeping the callback. */
 const plainSignInHref = (lng: string | undefined, search: URLSearchParams) => {
@@ -25,16 +26,21 @@ const plainSignInHref = (lng: string | undefined, search: URLSearchParams) => {
  * (revocable-sessions spec: The Recovery Decision). On load it runs
  * `signInPageRecovery` with `isFramed()` and `?ended=`: a framed visitor sees
  * the relaunch view instead of the form, so any path to sign-in the layouts
- * missed still ends in the right place. Framing is known only in the browser,
- * so the server render assumes top level and the effect corrects it.
+ * missed still ends in the right place. The first render takes the route
+ * loader's framing (`signInFraming`): the server's `Sec-Fetch-Dest` on a server
+ * render, the browser check on client navigation. The effect is the backstop
+ * for a server render whose request sent no `Sec-Fetch-Dest`.
  */
 export const Page = function SignInPage() {
   const { lng } = useParams({ strict: false })
   const search = useSearchParams()
   const ended = search.get('ended')
-  const [framed, setFramed] = useState(false)
+  // The loader's framing first (the server's `Sec-Fetch-Dest`, or the browser
+  // check on client navigation), so a framed request never renders the form.
+  const loaded = useLoaderData({ strict: false }) as Partial<SignInLoaderData> | undefined
+  const [framed, setFramed] = useState(loaded?.framed === true)
   useEffect(() => {
-    setFramed(isFramed())
+    if (isFramed()) setFramed(true)
   }, [])
   const recovery = signInPageRecovery({ framed, ended })
 
