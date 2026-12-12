@@ -99,7 +99,8 @@ following mirrors the summary doc's "Security Highlights," grounded in the code.
 - **Refresh tokens rotate, and replay ends the session.** Each refresh moves the
   session to a new generation. Presenting a refresh token that has already been
   rotated ends the session; the only exception is a learner's single retry within
-  30 seconds of a rotation, for a response lost in transit. Admins have no such
+  the grace window after a rotation (`USER_SESSION_REFRESH_GRACE_SECONDS`,
+  30 seconds by default), for a response lost in transit. Admins have no such
   window. Refresh also re-reads the account and re-fetches abilities, so a role
   change takes effect at the next refresh
   ([AUTHN-AUTHZ → Rotation and Replay](./12-authn-authz.md#rotation-and-replay)).
@@ -108,7 +109,8 @@ following mirrors the summary doc's "Security Highlights," grounded in the code.
   disabling an account, and unlinking a learner's LTI identity end every session
   on the account, in the same transaction as the account change. Agent tokens
   carry the account's session version, so the same operations stop writes from
-  open activity tabs within one 60-second renewal interval
+  open activity tabs within one agent renewal interval
+  (`AGENT_JWT_RENEW_AFTER_SECONDS`, 60 seconds by default)
   ([AUTHN-AUTHZ → Ending Sessions](./12-authn-authz.md#ending-sessions)).
 - **Absolute lifetimes.** A session ends at a fixed deadline measured from its
   creation, however active it is: 48 hours for a session created by an LTI
@@ -311,11 +313,11 @@ flagged directly in the code:
 - **Key persistence.** The LTI tool keystore and the agent's per-platform JWKS
   caches are in-memory and reset on restart; persistence (and rotation strategy)
   is a noted `TODO` ([LTI → Keys & Trust](./13-lti.md#keys--trust)).
-- **Nonce housekeeping.** Used LTI nonces are marked but not yet pruned.
 - **Sign-out does not stop open activity tabs.** Signing out of Modulus ends the
   browser's session, but an activity tab that is already authorized keeps writing
   progress until it is reloaded or closed. Only an account-wide revocation, such
-  as a password change, stops it, within about 60 seconds. Stopping open tabs on
+  as a password change, stops it, within one agent renewal interval (60 seconds by
+  default). Stopping open tabs on
   sign-out is deferred to its own design
   ([AUTHN-AUTHZ → Honest Notes](./12-authn-authz.md#honest-notes--open-questions)).
 - **Signing out of the LMS does not reach Modulus.** LTI has no sign-out signal,
@@ -324,7 +326,7 @@ flagged directly in the code:
 - **Undetected session theft within the deadline.** Replay detection catches a
   stolen refresh token when both the thief and the learner renew. A thief who
   renews alone while the learner is idle, or who renews within the learner's
-  30-second grace window after each rotation, is not detected. The absolute
+  grace window (30 seconds by default) after each rotation, is not detected. The absolute
   lifetime is what bounds those cases.
 - **Session retention.** Ended and expired sessions are kept for 7 days
   (`SESSION_RETENTION_SECONDS`) for investigation, then pruned. The retention

@@ -419,8 +419,10 @@ On Fly, that means scaling every app to zero before the deploy whose
 
 After the upgrade, every existing learner and admin session is refused, because
 tokens issued before it carry no session id. Everyone signs in again once, and
-learners in the LMS relaunch the activity. Open activity tabs fail at their next
-token renewal and ask for a fresh authorization on the next page load. The
+learners in the LMS relaunch the activity. Agent tokens issued before the
+upgrade carry neither `typ` nor `sv`, so open activity tabs fail at their next
+request to Modulus, whether or not a renewal is due; the agent reports the
+session as expired and asks for a fresh authorization on the next page load. The
 script also deletes any outstanding agent authorization codes, which last five
 minutes, and drops the unused `agent_refresh_tokens` table.
 

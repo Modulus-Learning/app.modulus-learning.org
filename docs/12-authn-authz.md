@@ -62,10 +62,16 @@ by two services in `lib/jwt/services.ts` built on [`jose`](https://github.com/pa
   ```ts
   type JWTVerificationResult =
     | { status: 'valid'; payload; expires_at_ms }
-    | { status: 'expired' }
-    | { status: 'bad_payload' }
+    | { status: 'expired'; payload }
+    | { status: 'missing' | 'bad_payload' }
     | { status: 'invalid'; error }
   ```
+
+  An `expired` result still carries the payload. `jose` checks the signature,
+  issuer and audience before the expiry, and the verifier returns the payload
+  only if it also passes the schema, so a caller that deliberately ignores the
+  expiry — ending a session, or reading a recovery hint — reads authentic
+  claims. An expired token whose payload fails the schema is `bad_payload`.
 
 Two things follow from this design:
 
@@ -176,8 +182,11 @@ inside the transaction and returned only after it commits.
 An admin sign-in that presents an earlier admin refresh cookie ends that session
 with `end_reason = 'replaced'`. A learner sign-in never ends the session it
 replaces: the browser's cookies are overwritten, and the earlier session stays
-live until it expires, because ending it would cut off activity tabs that are
-still using it.
+live until it expires. Agent tokens are bound to the account's session version,
+not to a session, so ending one session would not by itself stop an open
+activity tab; the choice is deliberate because a deferred design, in which a
+same-user launch continues the existing session, would change how sessions are
+replaced (see [Honest Notes](#honest-notes--open-questions)).
 
 ### Rotation and Replay
 
@@ -274,8 +283,11 @@ alone, and the user is offered a retry.
 
 ### Verification
 
-Every request classifies the session for each domain (learner and admin) by
-calling `checkAccess` with its access cookie, at most once per request
+When a request reads the session for a domain (learner or admin), the host's
+session reader (`lib/session/context.ts`) classifies it, at most once per
+request. With an access cookie, it calls that domain's `checkAccess`. Without
+one, it makes no call: the session is `renewable` if a refresh cookie is present
+and `anonymous` otherwise
 (`packages/host-tanstack-start/src/lib/session/state.ts`):
 
 ```ts
@@ -316,7 +328,7 @@ export type RenewalOutcome =
 `terminal` means core refused the refresh token, and carries the refusal's hint
 when core gave one. `transient` means the attempt failed for a reason worth
 retrying, such as a network error or a database outage. **A failed renewal never
-clears cookies**; only a sign-out does.
+clears cookies**; only a sign-out or a successful password change does.
 
 The browser coordinates renewals (`lib/session/coordination.ts`): one renewal per
 domain at a time in each tab, extended across tabs with Web Locks where the

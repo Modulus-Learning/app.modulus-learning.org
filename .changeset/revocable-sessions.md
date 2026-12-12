@@ -16,6 +16,7 @@ Breaking changes:
 - Code that builds core's `Config` by hand, rather than with `loadCoreConfigFromEnv`, must supply `sessions` (`userLtiMaxAgeSeconds`, `userMaxAgeSeconds`, `adminMaxAgeSeconds`, `userRefreshGraceSeconds`, `retentionSeconds`).
 - `getCoreUserRequestContext()` and `getCoreAdminRequestContext()` throw `SessionUnavailableError` when the session can't be checked, instead of returning `undefined`. A host route that calls them outside a session-gated server function should show a retry for that error, not treat the user as signed out.
 - The admin `SessionIdentity` needs a `sessionId`, and an admin `Principal` carries one. The packaged admin layout passes it.
+- The learner session the browser sees, through the session provider (`UserSessionContext`, typed `BrowserUserSession`) and the layouts' session snapshots, now has an `origin` of `lti` or `other` only. Server-side code that reads the verified session payload, such as a session-gated server function's context, still sees the signed origin (`lti`, `password`, `google`, `github` or `registration`).
 - Every existing learner session, admin session and agent token stops working at the upgrade. Everyone signs in or relaunches from the LMS once.
 
 Upgrading an installation:
