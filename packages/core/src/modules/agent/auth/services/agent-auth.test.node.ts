@@ -44,6 +44,7 @@ const makeRecords = (scopeName: string | null = 'Autumn 2026') => {
     id: uuidv7(),
     full_name: 'Test Learner',
     is_enabled: true,
+    session_version: 1,
   } as UserRecord
   const activity = {
     id: uuidv7(),
@@ -184,6 +185,22 @@ describe('AgentAuthService scope binding', () => {
     assert.deepEqual(createdActivityUrls, [])
   })
 
+  // Interim: until the host verifies sessions (revocable sessions Phase 7),
+  // the code carries the account's current session version.
+  it("stores the account's session version on the code", async () => {
+    const { service, inserted, user, activity, scope } = makeService()
+    user.session_version = 4
+
+    await service.createAuthCode(new UserAuth(user.id, []), {
+      client_id: activity.url,
+      redirect_uri: activity.url,
+      code_challenge: 'challenge',
+      scope_id: scope.id,
+    })
+
+    assert.equal(inserted[0]?.session_version, 4)
+  })
+
   it('creates an unknown activity before issuing an authorization code', async () => {
     const { service, inserted, createdActivityUrls, user, activity, scope } = makeService({
       activityExists: false,
@@ -215,6 +232,7 @@ describe('AgentAuthService scope binding', () => {
       redirect_uri: records.activity.url,
       code_challenge: codeChallenge,
       expires_at: new Date(Date.now() + 60_000),
+      session_version: 1,
     } satisfies AuthCodeRecord
     const inserted: AuthCodeInsert[] = []
     let issued: SignInResult | undefined
@@ -400,6 +418,7 @@ describe('AgentAuthService activity url allowlist', () => {
       redirect_uri: records.activity.url,
       code_challenge: codeChallenge,
       expires_at: new Date(Date.now() + 60_000),
+      session_version: 1,
     } satisfies AuthCodeRecord
 
     const service = new AgentAuthService({
@@ -748,6 +767,7 @@ describe('AgentAuthService oauth binding and canonical activity lookup', () => {
     harness.codes.set('seeded-code', {
       code: 'seeded-code',
       user_id: harness.user.id,
+      session_version: 1,
       scope_id: harness.scope.id,
       client_id: unparseable,
       redirect_uri: unparseable,

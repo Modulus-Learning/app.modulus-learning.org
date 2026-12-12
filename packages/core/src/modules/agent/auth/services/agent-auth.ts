@@ -88,6 +88,18 @@ export class AgentAuthService extends BaseService {
     const code = randomBytes(60).toString('base64url')
     const expires_at = new Date(Date.now() + 1000 * 60 * 5)
 
+    // INTERIM (revocable sessions, Phase 1 bridge): the code should carry the
+    // session version of the learner session that authorized it, which
+    // reaches core through `UserAuth` only once the host verifies sessions
+    // with `checkAccess`. Until then, store the account's current version.
+    // Phase 7 replaces this read with `userAuth.sessionVersion`.
+    const user = await this.queries.getUser(userAuth.id)
+    if (user == null) {
+      throw ERR_UNAUTHORIZED({
+        message: 'User not found',
+      }).log(this.logger)
+    }
+
     await this.mutations.createAuthCode({
       code,
       user_id: userAuth.id,
@@ -96,6 +108,7 @@ export class AgentAuthService extends BaseService {
       code_challenge,
       scope_id: scope.id,
       expires_at,
+      session_version: user.session_version,
     })
 
     return { code }

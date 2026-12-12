@@ -431,7 +431,7 @@ installations. Both live in `packages/core`, and Modulus supports PostgreSQL onl
 
 - **The Drizzle schema is the development source of truth.** It lives in
   `packages/core/src/database/schema/`. `pnpm drizzle:generate` turns a change
-  into a journal migration under `database/migrations/` (`0000_…`–`0016_…` plus
+  into a journal migration under `database/migrations/` (`0000_…`–`0017_…` plus
   the `meta/` journal), and `pnpm drizzle:migrate` applies the journal. Local
   and test databases — including the integration harness — are built this way.
 - **Installations use reviewed SQL.** Every schema change also gets a dated

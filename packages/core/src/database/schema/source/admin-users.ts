@@ -18,4 +18,6 @@ export const adminUsers = pgTable('admin_users', {
   is_super_admin: boolean('is_super_admin').notNull().default(false),
   is_enabled: boolean('is_enabled').notNull().default(false),
   is_email_verified: boolean('is_email_verified').notNull().default(false),
+  // The account's session version. See `users.session_version`.
+  session_version: integer('session_version').notNull().default(1),
 })
