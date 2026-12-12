@@ -1,14 +1,23 @@
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 
 import {
   adminPermissions,
   adminRoleAdminUser,
   adminRoles,
+  adminSessions,
   adminUsers,
 } from '@/database/schema/index.js'
 import { BaseService, method } from '@/lib/base-service.js'
 import type { DBManager } from '@/lib/db-manager.js'
 import type { CoreLogger } from '@/lib/logger.js'
+import type {
+  AccessRead,
+  EndReason,
+  LockedAccount,
+  SessionInsert,
+  SessionRow,
+  SessionStore,
+} from '@/lib/sessions/types.js'
 import type { CoreUtils } from '@/lib/utils.js'
 
 export type AdminUserRecord = typeof adminUsers.$inferSelect
@@ -109,5 +118,165 @@ export class AdminSessionMutations extends BaseService {
     this.utils.assertExists(updatedUser, { message: 'updated admin user is null' })
 
     return updatedUser
+  }
+}
+
+/** An admin account row as locked for session work, with the claims it signs. */
+export type AdminLockedAccount = LockedAccount & {
+  given_name: string | null
+  family_name: string | null
+  email: string | null
+}
+
+type AdminSessionRecord = typeof adminSessions.$inferSelect
+
+const toSessionRow = ({ admin_user_id, ...row }: AdminSessionRecord): SessionRow => ({
+  ...row,
+  account_id: admin_user_id,
+})
+
+/** Persistence for `admin_sessions`, behind the shared session service. */
+export class AdminSessionStore extends BaseService implements SessionStore<AdminLockedAccount> {
+  private utils: CoreUtils
+  private db: DBManager
+
+  constructor(deps: { logger: CoreLogger; utils: CoreUtils; db: DBManager }) {
+    super(deps.logger, 'admin', 'session')
+    this.utils = deps.utils
+    this.db = deps.db
+  }
+
+  @method
+  async lockAccount(id: string): Promise<AdminLockedAccount | undefined> {
+    const [account] = await this.db
+      .get()
+      .select({
+        id: adminUsers.id,
+        is_enabled: adminUsers.is_enabled,
+        session_version: adminUsers.session_version,
+        password: adminUsers.password,
+        given_name: adminUsers.given_name,
+        family_name: adminUsers.family_name,
+        email: adminUsers.email,
+      })
+      .from(adminUsers)
+      .where(eq(adminUsers.id, id))
+      .for('update')
+      .catch(this.utils.wrapDbErrorNew())
+    return account
+  }
+
+  @method
+  async lockSession(id: string): Promise<SessionRow | undefined> {
+    const [session] = await this.db
+      .get()
+      .select()
+      .from(adminSessions)
+      .where(eq(adminSessions.id, id))
+      .for('update')
+      .catch(this.utils.wrapDbErrorNew())
+    return session == null ? undefined : toSessionRow(session)
+  }
+
+  @method
+  async insertSession({ account_id, ...row }: SessionInsert): Promise<void> {
+    await this.db
+      .get()
+      .insert(adminSessions)
+      .values({ ...row, admin_user_id: account_id })
+      .catch(this.utils.wrapDbErrorNew())
+  }
+
+  @method
+  async advanceGeneration(
+    id: string,
+    update: { generation: number; rotated_at: Date; refresh_expires_at: Date }
+  ): Promise<void> {
+    await this.db
+      .get()
+      .update(adminSessions)
+      .set({ ...update, grace_used: false })
+      .where(eq(adminSessions.id, id))
+      .catch(this.utils.wrapDbErrorNew())
+  }
+
+  @method
+  async markGraceUsed(id: string, update: { refresh_expires_at: Date }): Promise<void> {
+    await this.db
+      .get()
+      .update(adminSessions)
+      .set({ ...update, grace_used: true })
+      .where(eq(adminSessions.id, id))
+      .catch(this.utils.wrapDbErrorNew())
+  }
+
+  @method
+  async endSession(id: string, end: { reason: EndReason; at: Date }): Promise<void> {
+    await this.db
+      .get()
+      .update(adminSessions)
+      .set({ ended_at: end.at, end_reason: end.reason })
+      .where(and(eq(adminSessions.id, id), isNull(adminSessions.ended_at)))
+      .catch(this.utils.wrapDbErrorNew())
+  }
+
+  @method
+  async endLiveSessions(
+    accountId: string,
+    end: { reason: EndReason; at: Date }
+  ): Promise<{ session_version: number; ended: number }> {
+    const [account] = await this.db
+      .get()
+      .update(adminUsers)
+      .set({ session_version: sql`${adminUsers.session_version} + 1` })
+      .where(eq(adminUsers.id, accountId))
+      .returning({ session_version: adminUsers.session_version })
+      .catch(this.utils.wrapDbErrorNew())
+
+    this.utils.assertExists(account, { message: 'admin account to revoke not found' })
+
+    const ended = await this.db
+      .get()
+      .update(adminSessions)
+      .set({ ended_at: end.at, end_reason: end.reason })
+      .where(and(eq(adminSessions.admin_user_id, accountId), isNull(adminSessions.ended_at)))
+      .returning({ id: adminSessions.id })
+      .catch(this.utils.wrapDbErrorNew())
+
+    return { session_version: account.session_version, ended: ended.length }
+  }
+
+  @method
+  async readForAccess(sessionId: string): Promise<AccessRead | undefined> {
+    const [row] = await this.db
+      .get()
+      .select({
+        session: adminSessions,
+        account: {
+          is_enabled: adminUsers.is_enabled,
+          session_version: adminUsers.session_version,
+        },
+      })
+      .from(adminSessions)
+      .innerJoin(adminUsers, eq(adminUsers.id, adminSessions.admin_user_id))
+      .where(eq(adminSessions.id, sessionId))
+      .catch(this.utils.wrapDbErrorNew())
+    return row == null ? undefined : { session: toSessionRow(row.session), account: row.account }
+  }
+
+  @method
+  async getAbilities(accountId: string): Promise<string[]> {
+    const result = await this.db
+      .get()
+      .select({ ability: adminPermissions.ability })
+      .from(adminPermissions)
+      .innerJoin(
+        adminRoleAdminUser,
+        eq(adminPermissions.admin_role_id, adminRoleAdminUser.admin_role_id)
+      )
+      .where(eq(adminRoleAdminUser.admin_user_id, accountId))
+      .catch(this.utils.wrapDbErrorNew())
+
+    return result.map((row) => row.ability)
   }
 }

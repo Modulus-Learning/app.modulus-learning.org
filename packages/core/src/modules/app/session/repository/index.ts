@@ -1,9 +1,24 @@
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 
-import { permissions, roles, roleUser, userLogins, users } from '@/database/schema/index.js'
+import {
+  permissions,
+  roles,
+  roleUser,
+  userLogins,
+  userSessions,
+  users,
+} from '@/database/schema/index.js'
 import { BaseService, method } from '@/lib/base-service.js'
 import type { DBManager } from '@/lib/db-manager.js'
 import type { CoreLogger } from '@/lib/logger.js'
+import type {
+  AccessRead,
+  EndReason,
+  LockedAccount,
+  SessionInsert,
+  SessionRow,
+  SessionStore,
+} from '@/lib/sessions/types.js'
 import type { CoreUtils } from '@/lib/utils.js'
 
 export type UserRecord = typeof users.$inferSelect
@@ -203,5 +218,159 @@ export class SessionMutations extends BaseService {
   @method
   async recordLogin(data: UserLoginInsert): Promise<void> {
     await this.db.get().insert(userLogins).values(data).execute().catch(this.utils.wrapDbErrorNew())
+  }
+}
+
+/** A learner account row as locked for session work, with the claims it signs. */
+export type UserLockedAccount = LockedAccount & {
+  lti_iss: string | null
+  lti_sub: string | null
+  full_name: string | null
+}
+
+type UserSessionRecord = typeof userSessions.$inferSelect
+
+const toSessionRow = ({ user_id, ...row }: UserSessionRecord): SessionRow => ({
+  ...row,
+  account_id: user_id,
+})
+
+/** Persistence for `user_sessions`, behind the shared session service. */
+export class UserSessionStore extends BaseService implements SessionStore<UserLockedAccount> {
+  private utils: CoreUtils
+  private db: DBManager
+
+  constructor(deps: { logger: CoreLogger; utils: CoreUtils; db: DBManager }) {
+    super(deps.logger, 'app', 'session')
+    this.utils = deps.utils
+    this.db = deps.db
+  }
+
+  @method
+  async lockAccount(id: string): Promise<UserLockedAccount | undefined> {
+    const [account] = await this.db
+      .get()
+      .select({
+        id: users.id,
+        is_enabled: users.is_enabled,
+        session_version: users.session_version,
+        password: users.password,
+        lti_iss: users.lti_iss,
+        lti_sub: users.lti_sub,
+        full_name: users.full_name,
+      })
+      .from(users)
+      .where(eq(users.id, id))
+      .for('update')
+      .catch(this.utils.wrapDbErrorNew())
+    return account
+  }
+
+  @method
+  async lockSession(id: string): Promise<SessionRow | undefined> {
+    const [session] = await this.db
+      .get()
+      .select()
+      .from(userSessions)
+      .where(eq(userSessions.id, id))
+      .for('update')
+      .catch(this.utils.wrapDbErrorNew())
+    return session == null ? undefined : toSessionRow(session)
+  }
+
+  @method
+  async insertSession({ account_id, ...row }: SessionInsert): Promise<void> {
+    await this.db
+      .get()
+      .insert(userSessions)
+      .values({ ...row, user_id: account_id })
+      .catch(this.utils.wrapDbErrorNew())
+  }
+
+  @method
+  async advanceGeneration(
+    id: string,
+    update: { generation: number; rotated_at: Date; refresh_expires_at: Date }
+  ): Promise<void> {
+    await this.db
+      .get()
+      .update(userSessions)
+      .set({ ...update, grace_used: false })
+      .where(eq(userSessions.id, id))
+      .catch(this.utils.wrapDbErrorNew())
+  }
+
+  @method
+  async markGraceUsed(id: string, update: { refresh_expires_at: Date }): Promise<void> {
+    await this.db
+      .get()
+      .update(userSessions)
+      .set({ ...update, grace_used: true })
+      .where(eq(userSessions.id, id))
+      .catch(this.utils.wrapDbErrorNew())
+  }
+
+  @method
+  async endSession(id: string, end: { reason: EndReason; at: Date }): Promise<void> {
+    await this.db
+      .get()
+      .update(userSessions)
+      .set({ ended_at: end.at, end_reason: end.reason })
+      .where(and(eq(userSessions.id, id), isNull(userSessions.ended_at)))
+      .catch(this.utils.wrapDbErrorNew())
+  }
+
+  @method
+  async endLiveSessions(
+    accountId: string,
+    end: { reason: EndReason; at: Date }
+  ): Promise<{ session_version: number; ended: number }> {
+    const [account] = await this.db
+      .get()
+      .update(users)
+      .set({ session_version: sql`${users.session_version} + 1` })
+      .where(eq(users.id, accountId))
+      .returning({ session_version: users.session_version })
+      .catch(this.utils.wrapDbErrorNew())
+
+    this.utils.assertExists(account, { message: 'account to revoke not found' })
+
+    const ended = await this.db
+      .get()
+      .update(userSessions)
+      .set({ ended_at: end.at, end_reason: end.reason })
+      .where(and(eq(userSessions.user_id, accountId), isNull(userSessions.ended_at)))
+      .returning({ id: userSessions.id })
+      .catch(this.utils.wrapDbErrorNew())
+
+    return { session_version: account.session_version, ended: ended.length }
+  }
+
+  @method
+  async readForAccess(sessionId: string): Promise<AccessRead | undefined> {
+    const [row] = await this.db
+      .get()
+      .select({
+        session: userSessions,
+        account: { is_enabled: users.is_enabled, session_version: users.session_version },
+      })
+      .from(userSessions)
+      .innerJoin(users, eq(users.id, userSessions.user_id))
+      .where(eq(userSessions.id, sessionId))
+      .catch(this.utils.wrapDbErrorNew())
+    return row == null ? undefined : { session: toSessionRow(row.session), account: row.account }
+  }
+
+  @method
+  async getAbilities(accountId: string): Promise<string[]> {
+    const result = await this.db
+      .get()
+      .select({ ability: permissions.ability })
+      .from(permissions)
+      .innerJoin(roleUser, eq(permissions.role_id, roleUser.role_id))
+      .where(eq(roleUser.user_id, accountId))
+      .catch(this.utils.wrapDbErrorNew())
+
+    return result.map((row) => row.ability).filter((ability) => ability != null)
   }
 }

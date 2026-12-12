@@ -23,11 +23,18 @@ import { RegistrationCommands } from './registration/commands.js'
 import { RegistrationMutations, RegistrationQueries } from './registration/repository/index.js'
 import { RegistrationService } from './registration/services/registration.js'
 import { UserSessionCommands } from './session/commands.js'
-import { SessionMutations, SessionQueries } from './session/repository/index.js'
+import { SessionMutations, SessionQueries, UserSessionStore } from './session/repository/index.js'
 import { GithubSignInService } from './session/services/github-oauth.js'
 import { GoogleSignInService } from './session/services/google-oauth.js'
 import { LtiSignInService } from './session/services/lti-sign-in.js'
 import { PasswordSignInService } from './session/services/password-sign-in.js'
+import {
+  UserSessionBinding,
+  UserSessionIssuer,
+  UserSessionRefresher,
+  UserSessionRevoker,
+  UserSessionVerifier,
+} from './session/services/session.js'
 import { TokenIssuer } from './session/services/token-issuer.js'
 import { TokenRefreshService } from './session/services/token-refresh.js'
 import { TokenVerifier } from './session/services/token-verifier.js'
@@ -60,6 +67,12 @@ const createSessionRegistry = () =>
     .addClass('googleSignInService', GoogleSignInService)
     .addClass('passwordSignInService', PasswordSignInService)
     .addClass('ltiSignInService', LtiSignInService)
+    .addClass('sessionStore', UserSessionStore)
+    .addClass('sessionBinding', UserSessionBinding)
+    .addClass('sessionIssuer', UserSessionIssuer)
+    .addClass('sessionRefresher', UserSessionRefresher)
+    .addClass('sessionRevoker', UserSessionRevoker)
+    .addClass('sessionVerifier', UserSessionVerifier)
     .addClass('commands', UserSessionCommands)
 
 const createRegistrationRegistry = () =>
@@ -82,11 +95,13 @@ const createLtiRegistry = () =>
     .addClass('deepLinkingService', LtiDeepLinkingService)
     .addClass('commands', LtiCommands)
 
+// `session` comes first: a nested registry sees only its earlier siblings, and
+// the account and admin services that end sessions inject its revoker.
 export const createAppRegistry = () =>
   new Registry()
+    .addNested('session', createSessionRegistry())
     .addNested('account', createAccountRegistry())
     .addNested('activities', createActivityRegistry())
-    .addNested('session', createSessionRegistry())
     .addNested('registration', createRegistrationRegistry())
     .addNested('lti', createLtiRegistry())
 

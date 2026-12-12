@@ -20,8 +20,19 @@ import { RoleCommands } from './roles/commands.js'
 import { RoleMutations, RoleQueries } from './roles/repository/index.js'
 import { RoleService } from './roles/services/roles.js'
 import { AdminSessionCommands } from './session/commands.js'
-import { AdminSessionMutations, AdminSessionQueries } from './session/repository/index.js'
+import {
+  AdminSessionMutations,
+  AdminSessionQueries,
+  AdminSessionStore,
+} from './session/repository/index.js'
 import { AdminPasswordSignInService } from './session/services/password-sign-in.js'
+import {
+  AdminSessionBinding,
+  AdminSessionIssuer,
+  AdminSessionRefresher,
+  AdminSessionRevoker,
+  AdminSessionVerifier,
+} from './session/services/session.js'
 import { AdminTokenIssuer } from './session/services/token-issuer.js'
 import { AdminTokenRefreshService } from './session/services/token-refresh.js'
 import { AdminTokenVerifier } from './session/services/token-verifier.js'
@@ -78,6 +89,12 @@ const createAdminSessionRegistry = () =>
     .addClass('mutations', AdminSessionMutations)
     .addClass('tokenRefreshService', AdminTokenRefreshService)
     .addClass('passwordSignInService', AdminPasswordSignInService)
+    .addClass('sessionStore', AdminSessionStore)
+    .addClass('sessionBinding', AdminSessionBinding)
+    .addClass('sessionIssuer', AdminSessionIssuer)
+    .addClass('sessionRefresher', AdminSessionRefresher)
+    .addClass('sessionRevoker', AdminSessionRevoker)
+    .addClass('sessionVerifier', AdminSessionVerifier)
     .addClass('commands', AdminSessionCommands)
 
 // No repository of its own: it consumes the root-composed
@@ -95,15 +112,18 @@ const createLtiPlatformRegistry = () =>
     .addClass('service', LtiPlatformsService)
     .addClass('commands', LtiPlatformsCommands)
 
+// `session` comes first: a nested registry sees only its earlier siblings, and
+// the account, admin-user and user services that end sessions inject its
+// revoker.
 export const createAdminRegistry = () =>
   new Registry()
+    .addNested('session', createAdminSessionRegistry())
     .addNested('account', createAccountRegistry())
     .addNested('adminRoles', createAdminRoleRegistry())
     .addNested('adminUsers', createAdminUserRegistry())
     .addNested('reports', createAdminReportRegistry())
     .addNested('roles', createRoleRegistry())
     .addNested('users', createUserRegistry())
-    .addNested('session', createAdminSessionRegistry())
     .addNested('ltiPlatforms', createLtiPlatformRegistry())
     .addNested('activityUrlAllowlist', createActivityUrlAllowlistRegistry())
 

@@ -4,6 +4,12 @@ import type { DB } from '@/database/index.js'
 
 const transactionALS = new AsyncLocalStorage<DB>()
 
+/**
+ * True while running inside `TXManager.withTransaction`. Code that must join
+ * its caller's transaction, rather than open its own, asserts this.
+ */
+export const inTransaction = (): boolean => transactionALS.getStore() !== undefined
+
 export interface DBManager {
   get(): DB
 }
