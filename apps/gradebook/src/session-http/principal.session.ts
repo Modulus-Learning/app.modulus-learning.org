@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest'
 import {
   ADMIN,
   adminToken,
+  adminWithPrincipal,
   BOUNDARY_HEADER,
   callFormFn,
   callGetFn,
@@ -16,7 +17,6 @@ import {
 // the handler runs; malformed arguments are refused with a 400.
 
 const learner = { domain: 'user', userId: LEARNER.id }
-const admin = { domain: 'admin', userId: ADMIN.id }
 
 describe('native GET read, called remotely', () => {
   test('with the session principal → 200', async () => {
@@ -62,27 +62,49 @@ describe('native GET read, called remotely', () => {
   })
 
   test('with malformed arguments → 400', async () => {
+    const admin = await adminWithPrincipal()
     const response = await callGetFn(
       'listUsersFn',
-      { data: { not: 'an argument list' }, context: { expectedPrincipal: admin } },
-      `admin_session=${await adminToken()}`
+      { data: { not: 'an argument list' }, context: { expectedPrincipal: admin.principal } },
+      `admin_session=${admin.token}`
     )
     expect(response.status).toBe(400)
   })
 
-  test('an admin read with the admin principal → 200', async () => {
-    const response = await callGetFn(
+  const listUsers = (expectedPrincipal: unknown, token: string) =>
+    callGetFn(
       'listUsersFn',
       {
         data: [
           'en',
           { page: 1, page_size: 10, order: 'created_at', desc: true, role: 'all', query: '' },
         ],
-        context: { expectedPrincipal: admin },
+        context: { expectedPrincipal },
       },
-      `admin_session=${await adminToken()}`
+      `admin_session=${token}`
     )
+
+  test('an admin read whose principal names this session → 200', async () => {
+    const admin = await adminWithPrincipal()
+    const response = await listUsers(admin.principal, admin.token)
     expect(response.status).toBe(200)
+    expect(response.headers.get(BOUNDARY_HEADER)).toBeNull()
+  })
+
+  // A page rendered for one admin session, calling with another session of the
+  // same admin (a second sign-in in another tab): a change, before the handler.
+  test('an admin read under a second session of the same admin → 409 changed', async () => {
+    const page = await adminWithPrincipal()
+    const other = await adminWithPrincipal()
+    const response = await listUsers(page.principal, other.token)
+    expect(response.status).toBe(409)
+    expect(response.headers.get(BOUNDARY_HEADER)).toBe('changed')
+  })
+
+  test('an admin principal without a session id → 409 changed', async () => {
+    const response = await listUsers({ domain: 'admin', userId: ADMIN.id }, await adminToken())
+    expect(response.status).toBe(409)
+    expect(response.headers.get(BOUNDARY_HEADER)).toBe('changed')
   })
 })
 
@@ -140,6 +162,7 @@ describe('native POST mutation, called remotely', () => {
   })
 
   test('an admin mutation with the admin principal runs and ends with its redirect', async () => {
+    const admin = await adminWithPrincipal()
     const response = await callFormFn(
       'createRoleFn',
       envelope({
@@ -147,8 +170,8 @@ describe('native POST mutation, called remotely', () => {
         machine_name: 'session_suite_role',
         description: 'created by the session suite',
       }),
-      { expectedPrincipal: admin },
-      `admin_session=${await adminToken()}`
+      { expectedPrincipal: admin.principal },
+      `admin_session=${admin.token}`
     )
     expect(response.status).toBe(200)
     const body = await response.text()
@@ -160,7 +183,7 @@ describe('native POST mutation, called remotely', () => {
     const response = await callFormFn(
       'createActivityCodeFn',
       createActivityCode(),
-      { expectedPrincipal: admin },
+      { expectedPrincipal: (await adminWithPrincipal()).principal },
       `admin_session=${await adminToken()}`
     )
     expect(response.status).toBe(401)

@@ -252,29 +252,40 @@ export function Image({
 type UserSignInState = import('@/modules/app/session/@types').SignInFormState
 type AdminSignInState = import('@/modules/admin/session/@types').SignInFormState
 
+type Principal = import('@/lib/session/principal').Principal
+
+/**
+ * Other tabs learn the new principal: a tab already showing it (a learner
+ * signing in again as the same user) is not interrupted (Finding 15).
+ */
 const completeSignIn = async <TState,>(
   domain: 'user' | 'admin',
-  run: () => Promise<{ state: TState; redirectTo?: string }>
+  run: () => Promise<{ state: TState; redirectTo?: string; principal?: Principal }>
 ): Promise<TState> => {
   const { coordinateAuthAction, notifySessionAction } = await import('@/lib/session/coordination')
   return coordinateAuthAction(domain, async () => {
-    const { state, redirectTo } = await run()
+    const { state, redirectTo, principal } = await run()
     if (redirectTo != null) {
-      notifySessionAction(domain)
+      notifySessionAction(domain, principal ?? null)
       window.location.assign(redirectTo)
     }
     return state
   })
 }
 
+/**
+ * Sign-out always tells other tabs (`null`), and the browser goes to
+ * `redirectTo`, which carries `?signed_out=unconfirmed` when the server could
+ * not confirm the session ended; the destination shows that notice.
+ */
 const completeSignOut = async (
   domain: 'user' | 'admin',
-  run: () => Promise<{ redirectTo: string }>
+  run: () => Promise<{ redirectTo: string; confirmed?: boolean }>
 ): Promise<string> => {
   const { coordinateAuthAction, notifySessionAction } = await import('@/lib/session/coordination')
   return coordinateAuthAction(domain, async () => {
     const { redirectTo } = await run()
-    notifySessionAction(domain)
+    notifySessionAction(domain, null)
     window.location.assign(redirectTo)
     return ''
   })

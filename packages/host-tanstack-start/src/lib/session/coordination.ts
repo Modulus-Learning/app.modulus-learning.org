@@ -1,4 +1,4 @@
-import type { Principal, SessionDomain } from './principal'
+import { type Principal, type SessionDomain, samePrincipal } from './principal'
 import type { RenewalOutcome } from './renewal'
 
 /**
@@ -142,7 +142,7 @@ const channelFor = (domain: SessionDomain): BroadcastChannel | null => {
       state.channel = null
     } else {
       const channel = new BroadcastChannel(`modulus.session.${domain}`)
-      channel.onmessage = () => flagSessionChanged(domain)
+      channel.onmessage = (event: MessageEvent) => receiveSessionNotice(domain, event.data)
       state.channel = channel
     }
   } catch {
@@ -156,10 +156,30 @@ export const startSessionNotifications = (domain: SessionDomain) => {
   channelFor(domain)
 }
 
-/** Tell other tabs a sign-in or sign-out happened. Carries no credential. */
-export const notifySessionAction = (domain: SessionDomain) => {
+/**
+ * A notice from another tab (Finding 15). It flags a change unless it names
+ * this page's own principal: a learner relaunching as the same user elsewhere
+ * is continuity. Sign-out (`principal: null`) always flags, and so does a
+ * notice this receiver can't read, since a missing principal matches nothing.
+ */
+export const receiveSessionNotice = (domain: SessionDomain, data: unknown) => {
+  const principal =
+    data != null && typeof data === 'object' && 'principal' in data
+      ? (data as { principal: unknown }).principal
+      : null
+  if (principal == null || !samePrincipal(principal as Principal, expectedPrincipal(domain))) {
+    flagSessionChanged(domain)
+  }
+}
+
+/**
+ * Tell other tabs a sign-in or sign-out happened: `principal` is the sender's
+ * new principal, or `null` after sign-out. Opaque ids on a same-origin
+ * channel; no credential.
+ */
+export const notifySessionAction = (domain: SessionDomain, principal: Principal | null) => {
   try {
-    channelFor(domain)?.postMessage({ type: 'session-changed' })
+    channelFor(domain)?.postMessage({ type: 'session-changed', principal })
   } catch {
     // No cross-tab notice available; other tabs find out on their next call.
   }

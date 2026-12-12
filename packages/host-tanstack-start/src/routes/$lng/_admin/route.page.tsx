@@ -7,7 +7,11 @@ export const Page = function AdminRootLayout() {
   const { session } = useLoaderData({ strict: false })
   return (
     <AdminSessionProvider session={session}>
-      <SessionIdentity domain="admin" userId={session?.user.id ?? null} />
+      <SessionIdentity
+        domain="admin"
+        userId={session?.user.id ?? null}
+        sessionId={session?.sid ?? null}
+      />
       <Outlet />
     </AdminSessionProvider>
   )

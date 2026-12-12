@@ -6,7 +6,12 @@ import { currentRequestId, getRequestScope } from '@/lib/request-scope'
 import { requiresExpectedPrincipal, type Surface, surfaceGate } from '@/lib/server-fn-guards'
 import { BOUNDARY_HEADER, boundaryDecision, boundaryResponse } from '@/lib/session/boundary'
 import { getAdminSessionState, getUserSessionState } from '@/lib/session/context'
-import { type Principal, principalOf, type SessionDomain } from '@/lib/session/principal'
+import {
+  type Principal,
+  type PrincipalSource,
+  principalOf,
+  type SessionDomain,
+} from '@/lib/session/principal'
 
 /**
  * Server halves of the server-function factory middleware (`@/lib/server-fn`).
@@ -32,7 +37,8 @@ export const enforceSession = async (
   const state = domain === 'user' ? await getUserSessionState() : await getAdminSessionState()
   const decision = boundaryDecision({
     state: state as typeof state & { status: string },
-    principalOf: (session: { user: { id: string } }) => principalOf(domain, session),
+    // The whole verified payload, so an admin principal gets its `sid`.
+    principalOf: (session: PrincipalSource) => principalOf(domain, session),
     expected,
     requiresExpected: requiresExpectedPrincipal(getRequestScope()?.log.handlerType),
   })

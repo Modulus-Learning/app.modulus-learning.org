@@ -110,6 +110,21 @@ describe('learner sign-in page', () => {
     expect(page.link()).toBe('/es/sign-in')
   })
 
+  test('ended=password at top level shows the form with the password-changed message', async () => {
+    mocks.search = '?ended=password'
+    const page = await render()
+    expect(page.form()).not.toBeNull()
+    expect(page.text()).toContain('Your password has been changed')
+  })
+
+  test('ended=password inside a frame still shows relaunch', async () => {
+    mocks.framed = true
+    mocks.search = '?ended=password'
+    const page = await render()
+    expect(page.text()).toContain(RELAUNCH)
+    expect(page.form()).toBeNull()
+  })
+
   test('ended=unknown at top level shows the form with the relaunch note', async () => {
     mocks.search = '?ended=unknown'
     const page = await render()

@@ -4,7 +4,12 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { BOUNDARY_HEADER } from './boundary'
-import { flagSessionChanged, resetCoordinationForTests } from './coordination'
+import {
+  expectedPrincipal,
+  flagSessionChanged,
+  receiveSessionNotice,
+  resetCoordinationForTests,
+} from './coordination'
 import { SessionChangedError, sendWithRenewal } from './replay'
 import { SessionIdentity } from './session-identity'
 
@@ -31,7 +36,12 @@ const renderPage = async (domain: 'user' | 'admin', reload = vi.fn()) => {
       createElement(
         'div',
         null,
-        createElement(SessionIdentity, { domain, userId: 'u1', reload }),
+        createElement(
+          SessionIdentity,
+          domain === 'admin'
+            ? { domain, userId: 'u1', sessionId: 's1', reload }
+            : { domain, userId: 'u1', reload }
+        ),
         createElement(
           'form',
           { id: 'stale-form' },
@@ -113,5 +123,46 @@ describe('session-changed interstitial', () => {
     expect(thrown).toBeInstanceOf(SessionChangedError)
     expect(send).toHaveBeenCalledOnce()
     expect(dialog()).not.toBeNull()
+  })
+})
+
+// Revocable-sessions spec: Principals and Cross-Tab Notices.
+describe('the principal SessionIdentity records', () => {
+  test('a learner page records the user', async () => {
+    await renderPage('user')
+    expect(expectedPrincipal('user')).toEqual({ domain: 'user', userId: 'u1' })
+  })
+
+  test('an admin page records the admin session id', async () => {
+    await renderPage('admin')
+    expect(expectedPrincipal('admin')).toEqual({ domain: 'admin', userId: 'u1', sessionId: 's1' })
+  })
+
+  test('another session of the same admin shows the dialog', async () => {
+    await renderPage('admin')
+    await act(async () =>
+      receiveSessionNotice('admin', {
+        principal: { domain: 'admin', userId: 'u1', sessionId: 's2' },
+      })
+    )
+    expect(dialog()?.textContent).toContain('Your session has changed')
+  })
+
+  test('the same admin session does not', async () => {
+    await renderPage('admin')
+    await act(async () =>
+      receiveSessionNotice('admin', {
+        principal: { domain: 'admin', userId: 'u1', sessionId: 's1' },
+      })
+    )
+    expect(dialog()).toBeNull()
+  })
+
+  test('the same learner relaunching elsewhere does not', async () => {
+    await renderPage('user')
+    await act(async () =>
+      receiveSessionNotice('user', { principal: { domain: 'user', userId: 'u1' } })
+    )
+    expect(dialog()).toBeNull()
   })
 })

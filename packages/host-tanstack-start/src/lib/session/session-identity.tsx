@@ -8,7 +8,7 @@ import {
   startSessionNotifications,
   subscribeSessionChange,
 } from './coordination'
-import type { SessionDomain } from './principal'
+import type { Principal } from './principal'
 
 // Module-level default keeps the prop referentially stable.
 const reloadPage = () => window.location.reload()
@@ -24,19 +24,39 @@ const reloadPage = () => window.location.reload()
  * inert, so a stale form cannot be submitted, and offers a reload. A reload is
  * a plain GET of the page; nothing is resubmitted.
  */
+/**
+ * Who the page was rendered for. An admin page names its session as well
+ * (`sessionId`, the access token's `sid`): a second admin sign-in, even as the
+ * same admin, is a change.
+ */
+export type SessionIdentityProps =
+  | { domain: 'user'; userId: string | null }
+  | { domain: 'admin'; userId: string | null; sessionId: string | null }
+
+/** The expected principal for these props, or `null` when signed out. */
+export const identityPrincipal = (props: SessionIdentityProps): Principal | null => {
+  if (props.userId == null) return null
+  return props.domain === 'user'
+    ? { domain: 'user', userId: props.userId }
+    : // A missing `sessionId` gives a principal that matches nothing.
+      { domain: 'admin', userId: props.userId, sessionId: props.sessionId ?? '' }
+}
+
 export function SessionIdentity({
-  domain,
-  userId,
   reload = reloadPage,
-}: {
-  domain: SessionDomain
-  userId: string | null
-  reload?: () => void
-}) {
+  ...props
+}: SessionIdentityProps & { reload?: () => void }) {
+  const { domain, userId } = props
+  const sessionId = props.domain === 'admin' ? props.sessionId : null
   useEffect(() => {
-    setExpectedPrincipal(domain, userId != null ? { domain, userId } : null)
+    setExpectedPrincipal(
+      domain,
+      identityPrincipal(
+        domain === 'admin' ? { domain, userId, sessionId } : { domain: 'user', userId }
+      )
+    )
     startSessionNotifications(domain)
-  }, [domain, userId])
+  }, [domain, userId, sessionId])
 
   const subscribe = useCallback(
     (listener: () => void) => subscribeSessionChange(domain, listener),

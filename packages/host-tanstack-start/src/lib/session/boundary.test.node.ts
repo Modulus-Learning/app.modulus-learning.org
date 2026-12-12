@@ -54,7 +54,9 @@ describe('boundaryDecision (runs before the handler)', () => {
 
   test('a different principal → changed (the handler never runs)', () => {
     expect(decide(valid, { domain: 'user', userId: 'b' })).toEqual({ action: 'changed' })
-    expect(decide(valid, { domain: 'admin', userId: 'a' })).toEqual({ action: 'changed' })
+    expect(decide(valid, { domain: 'admin', userId: 'a', sessionId: 's1' })).toEqual({
+      action: 'changed',
+    })
   })
 
   test('a missing expected principal → changed when required', () => {
@@ -63,6 +65,51 @@ describe('boundaryDecision (runs before the handler)', () => {
 
   test('an SSR-time call (expected not required) continues without one', () => {
     expect(decide(valid, null, false)).toMatchObject({ action: 'continue' })
+  })
+})
+
+// Admin principals are compared by session (revocable-sessions spec:
+// Principals and Cross-Tab Notices).
+describe('boundaryDecision for admins', () => {
+  type AdminSession = { user: { id: string }; sid: string }
+  const adminValid = {
+    status: 'valid' as const,
+    session: { user: { id: 'a' }, sid: 's1' },
+    expiresAtMs: 1,
+    sessionVersion: 1,
+  }
+  const decideAdmin = (expected: Principal | null, requiresExpected = true) =>
+    boundaryDecision<AdminSession>({
+      state: adminValid,
+      principalOf: (s) => principalOf('admin', s),
+      expected,
+      requiresExpected,
+    })
+
+  test('the same admin session continues', () => {
+    expect(decideAdmin({ domain: 'admin', userId: 'a', sessionId: 's1' })).toMatchObject({
+      action: 'continue',
+      principal: { domain: 'admin', userId: 'a', sessionId: 's1' },
+    })
+  })
+
+  test('an expected principal naming another session of the same admin → changed', () => {
+    expect(decideAdmin({ domain: 'admin', userId: 'a', sessionId: 's2' })).toEqual({
+      action: 'changed',
+    })
+  })
+
+  test('an expected admin principal without a sessionId matches nothing → changed', () => {
+    expect(decideAdmin({ domain: 'admin', userId: 'a' } as unknown as Principal)).toEqual({
+      action: 'changed',
+    })
+  })
+
+  test('an SSR-time call (handler type ssr) stays exempt', () => {
+    expect(decideAdmin(null, false)).toMatchObject({ action: 'continue' })
+    expect(decideAdmin({ domain: 'admin', userId: 'a', sessionId: 's2' }, false)).toMatchObject({
+      action: 'continue',
+    })
   })
 })
 

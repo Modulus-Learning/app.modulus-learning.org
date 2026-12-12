@@ -5,7 +5,13 @@ import { Alert, Container, Section } from '@infonomic/uikit/react'
 
 import { Image, useSearchParams } from '@/framework/index'
 import { i18nConfig } from '@/i18n/i18n-config'
-import { isFramed, RECOVERY_MESSAGES, signInPageRecovery } from '@/lib/session/recovery'
+import {
+  ENDED_BY_PASSWORD,
+  isFramed,
+  PASSWORD_CHANGED_MESSAGE,
+  RECOVERY_MESSAGES,
+  signInPageRecovery,
+} from '@/lib/session/recovery'
 import { RelaunchView } from '@/lib/session/relaunch-view'
 import { SignIn } from '@/modules/app/session/components/sign-in'
 import logoBlack from '../../../images/logo/modulus-logo-symbol-black.svg'
@@ -57,6 +63,11 @@ export const Page = function SignInPage() {
             <Image className="hidden dark:block m-0 p-0" src={logoWhite} width={70} alt="Modulus" />
             <Image className="block dark:hidden m-0 p-0" src={logoBlack} width={70} alt="Modulus" />
           </div>
+          {recovery === 'sign-in' && ended === ENDED_BY_PASSWORD && (
+            <Alert intent="info" className="mb-4 sm:max-w-[400px]">
+              {PASSWORD_CHANGED_MESSAGE}
+            </Alert>
+          )}
           {recovery === 'sign-in-with-relaunch-note' && (
             <Alert intent="info" className="mb-4 sm:max-w-[400px]">
               {RECOVERY_MESSAGES[recovery]}

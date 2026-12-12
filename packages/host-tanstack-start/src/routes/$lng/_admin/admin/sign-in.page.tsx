@@ -3,7 +3,12 @@ import { useParams } from '@tanstack/react-router'
 import { Alert, Container, ScrollToTop, Section } from '@infonomic/uikit/react'
 
 import { Image, useSearchParams } from '@/framework/index'
-import { RECOVERY_MESSAGES } from '@/lib/session/recovery'
+import {
+  ENDED_BY_PASSWORD,
+  PASSWORD_CHANGED_MESSAGE,
+  RECOVERY_MESSAGES,
+} from '@/lib/session/recovery'
+import { SignedOutNotice } from '@/lib/session/signed-out-notice'
 import { SignInForm } from '@/modules/admin/session/components/sign-in-form'
 import { AdminAppBarPublic } from '@/ui/components/admin/admin-app-bar-public'
 import { AdminFooter } from '@/ui/components/admin/admin-footer'
@@ -13,10 +18,14 @@ import logoWhite from '../../../../images/logo/modulus-logo-symbol-white.svg'
 /**
  * Admin sign-in. `?ended=replay` (plan Decision 11) explains that the session
  * was ended for security reasons: a refresh token was presented twice.
+ * `?ended=password` follows the admin's own password change.
+ * `?signed_out=unconfirmed` shows the unconfirmed sign-out notice: an
+ * admin-only instance sends its apex here with the query kept (Finding 24).
  */
 export const Page = function AdminSignInPage() {
   const { lng } = useParams({ strict: false })
-  const endedByReplay = useSearchParams().get('ended') === 'replay'
+  const ended = useSearchParams().get('ended')
+  const endedByReplay = ended === 'replay'
   return (
     <div className="layout-container root flex min-h-screen flex-col">
       <AdminAppBarPublic lng={lng} />
@@ -38,6 +47,12 @@ export const Page = function AdminSignInPage() {
                   alt="Modulus"
                 />
               </div>
+              <SignedOutNotice className="mb-4 sm:max-w-[400px]" />
+              {ended === ENDED_BY_PASSWORD && (
+                <Alert intent="info" className="mb-4 sm:max-w-[400px]">
+                  {PASSWORD_CHANGED_MESSAGE}
+                </Alert>
+              )}
               {endedByReplay && (
                 <Alert intent="warning" className="mb-4 sm:max-w-[400px]">
                   {RECOVERY_MESSAGES['sign-in-after-replay']}

@@ -6,6 +6,7 @@ import { requireAvailable } from '@modulus-learning/host-tanstack-start/lib/sess
 import { SessionIdentity } from '@modulus-learning/host-tanstack-start/lib/session/session-identity'
 import { SessionRecovery } from '@modulus-learning/host-tanstack-start/lib/session/session-recovery'
 import { SessionGuardError } from '@modulus-learning/host-tanstack-start/lib/session/session-retry'
+import { SignedOutNotice } from '@modulus-learning/host-tanstack-start/lib/session/signed-out-notice'
 import { UserSessionProvider } from '@modulus-learning/host-tanstack-start/modules/app/session/provider'
 import { getUserSessionFn } from '@modulus-learning/host-tanstack-start/modules/app/session/session-state'
 import { AppBarFront } from '@modulus-learning/host-tanstack-start/ui/components/app-bar-front/index'
@@ -50,6 +51,8 @@ function PublicLayout() {
       <SessionIdentity domain="user" userId={session?.user.id ?? null} />
       <SessionRecovery domain="user" renewable={renewable} />
       <PublicChrome>
+        {/* An unconfirmed sign-out lands on the learner home (`/?signed_out=unconfirmed`). */}
+        <SignedOutNotice className="mx-auto mt-4 w-full max-w-3xl" />
         <Outlet />
       </PublicChrome>
     </UserSessionProvider>

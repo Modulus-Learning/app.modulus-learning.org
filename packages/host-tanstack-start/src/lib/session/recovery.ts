@@ -81,6 +81,16 @@ export const signInPageRecovery = (args: { framed: boolean; ended: string | null
   })
 }
 
+/**
+ * `?ended=password`: the sign-in pages' explanation after the user's own
+ * password change or set, which ended every session including this one
+ * (revocable-sessions spec: Password Changes).
+ */
+export const ENDED_BY_PASSWORD = 'password'
+
+export const PASSWORD_CHANGED_MESSAGE =
+  'Your password has been changed, which signed you out everywhere. Please sign in with your new password.'
+
 /** The message a recovery shows where only text fits (a form's error state). */
 export const RECOVERY_MESSAGES: Record<Recovery, string> = {
   relaunch: 'Your session has ended. Please relaunch the activity from Canvas.',

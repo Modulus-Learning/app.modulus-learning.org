@@ -165,6 +165,16 @@ export const adminSession = async (expiresIn?: string | number) => {
   return { token, sid }
 }
 
+/**
+ * An admin session over a live row and the expected principal that names it.
+ * Admin principals are compared by session (revocable-sessions spec:
+ * Principals and Cross-Tab Notices), so a page's principal carries its `sid`.
+ */
+export const adminWithPrincipal = async (expiresIn?: string | number) => {
+  const { token, sid } = await adminSession(expiresIn)
+  return { token, sid, principal: { domain: 'admin', userId: ADMIN.id, sessionId: sid } }
+}
+
 export const learnerToken = async (expiresIn?: string | number) =>
   (await learnerSession(expiresIn)).token
 
@@ -172,8 +182,9 @@ export const adminToken = async (expiresIn?: string | number) =>
   (await adminSession(expiresIn)).token
 
 /**
- * Ends a session row as sign-out does (either domain). Stands in for sign-out
- * until it ends the row itself (plan Phase 9).
+ * Ends a session row as sign-out does (either domain), directly in the
+ * database: for cases about what an ended session's cookies do afterwards.
+ * Sign-out itself is covered through `signOutUserFn` in `revocation.session.ts`.
  */
 export const endSessionRow = (sid: string) =>
   withDatabase(async (db) => {

@@ -44,9 +44,9 @@ export const registrationStep3 = async (
 ): Promise<RegistrationStep3FormState> => {
   const { coordinateAuthAction, notifySessionAction } = await import('@/lib/session/coordination')
   return coordinateAuthAction('user', async () => {
-    const { state, redirectTo } = await step3Fn({ data: formData })
+    const { state, redirectTo, principal } = await step3Fn({ data: formData })
     if (redirectTo != null) {
-      notifySessionAction('user')
+      notifySessionAction('user', principal ?? null)
       window.location.assign(redirectTo)
     }
     return state
