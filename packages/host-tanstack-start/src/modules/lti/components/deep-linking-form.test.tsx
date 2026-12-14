@@ -612,4 +612,69 @@ describe('DeepLinkingForm', () => {
       }
     )
   })
+
+  describe('when the activity list fails to load', () => {
+    const UNAVAILABLE = 'Modulus is temporarily unavailable'
+    const ENDED = 'Your Modulus session has expired or ended'
+    const FAILED = "This code's activities couldn't be loaded."
+    const retryButton = () =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent === 'Retry') ?? null
+    const failNextLoad = (response: unknown) =>
+      vi.mocked(fetch).mockImplementationOnce(async () => {
+        if (response instanceof Error) throw response
+        return response as Response
+      })
+
+    test('an outage offers retry and never calls an existing URL new', async () => {
+      failNextLoad({ ok: false, status: 503 })
+      await selectCode('no-prefix')
+
+      expect(text()).toContain(UNAVAILABLE)
+      expect(retryButton()).not.toBeNull()
+      await type('https://content.test/course/known')
+      expect(text()).not.toContain('This URL is new')
+
+      await act(async () => retryButton()?.click())
+      await flush()
+
+      expect(text()).not.toContain(UNAVAILABLE)
+      expect(retryButton()).toBeNull()
+      await type('https://content.test/course/known')
+      expect(text()).not.toContain('This URL is new')
+      await type('https://content.test/course/unlisted')
+      expect(text()).toContain('This URL is new')
+    })
+
+    test('an ended session asks for a relaunch, without retry', async () => {
+      failNextLoad({ ok: false, status: 401 })
+      await selectCode('no-prefix')
+
+      expect(text()).toContain(ENDED)
+      expect(text()).toContain('relaunch the activity from Canvas')
+      expect(retryButton()).toBeNull()
+      await type('https://content.test/course/unlisted')
+      expect(text()).not.toContain('This URL is new')
+    })
+
+    test.each([
+      ['a server error', { ok: false, status: 500 }],
+      ['a network error', new TypeError('Failed to fetch')],
+    ])('%s offers retry', async (_, response) => {
+      failNextLoad(response)
+      await selectCode('no-prefix')
+
+      expect(text()).toContain(FAILED)
+      expect(text()).not.toContain('Loading activities')
+      expect(retryButton()).not.toBeNull()
+    })
+
+    test('choosing another code clears the failure', async () => {
+      failNextLoad({ ok: false, status: 503 })
+      await selectCode('no-prefix')
+      expect(text()).toContain(UNAVAILABLE)
+
+      await selectCode('with-prefix')
+      expect(text()).not.toContain(UNAVAILABLE)
+    })
+  })
 })

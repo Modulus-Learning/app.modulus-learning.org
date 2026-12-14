@@ -47,13 +47,35 @@ type ActivityAutocompleteItem = Activity & { isPrefixSuggestion?: boolean }
 
 type FieldErrors = { activity_url?: string; activity_code_id?: string }
 
-async function fetchActivities(activityCodeId: string): Promise<Activity[]> {
-  const res = await fetch(
-    `/routes/lti/deep-link/activities?id=${encodeURIComponent(activityCodeId)}`
-  )
-  if (!res.ok) return []
-  const data = await res.json()
-  return data.activities ?? []
+/**
+ * A code's existing activities. A failed load is never an empty list: the
+ * picker would then announce an existing activity as new. 503 is an outage
+ * (retry), 401 an ended session (relaunch), anything else a failure (retry).
+ */
+type ActivitiesLoad =
+  | { status: 'loaded'; activities: Activity[] }
+  | { status: 'unavailable' | 'ended' | 'failed' }
+
+async function fetchActivities(activityCodeId: string): Promise<ActivitiesLoad> {
+  try {
+    const res = await fetch(
+      `/routes/lti/deep-link/activities?id=${encodeURIComponent(activityCodeId)}`
+    )
+    if (res.status === 503) return { status: 'unavailable' }
+    if (res.status === 401) return { status: 'ended' }
+    if (!res.ok) return { status: 'failed' }
+    const data = await res.json()
+    return { status: 'loaded', activities: data.activities ?? [] }
+  } catch {
+    return { status: 'failed' }
+  }
+}
+
+const LOAD_FAILURE: Record<Exclude<ActivitiesLoad['status'], 'loaded'>, string> = {
+  unavailable: "Modulus is temporarily unavailable, so this code's activities couldn't be loaded.",
+  ended:
+    'Your Modulus session has expired or ended. Please relaunch the activity from Canvas to continue.',
+  failed: "This code's activities couldn't be loaded.",
 }
 
 export function DeepLinkingForm({
@@ -69,6 +91,8 @@ export function DeepLinkingForm({
   const [activityCode, setActivityCode] = useState('')
   const [activities, setActivities] = useState<Activity[]>([])
   const [isLoadingActivities, setIsLoadingActivities] = useState(false)
+  const [loadFailure, setLoadFailure] = useState<keyof typeof LOAD_FAILURE | null>(null)
+  const [reloadCount, setReloadCount] = useState(0)
   const [inputValue, setInputValue] = useState('')
   const [localErrors, setLocalErrors] = useState<FieldErrors>({})
   const fetchRef = useRef(0)
@@ -78,7 +102,9 @@ export function DeepLinkingForm({
     [activityCode, activityCodes]
   )
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reloadCount` re-runs the load when the instructor presses Retry.
   useEffect(() => {
+    setLoadFailure(null)
     if (!selectedActivityCode) {
       setActivities([])
       return
@@ -90,22 +116,25 @@ export function DeepLinkingForm({
 
     fetchActivities(selectedActivityCode.id).then((result) => {
       if (fetchId === fetchRef.current) {
-        setActivities(result)
+        setActivities(result.status === 'loaded' ? result.activities : [])
+        setLoadFailure(result.status === 'loaded' ? null : result.status)
         setIsLoadingActivities(false)
       }
     })
-  }, [selectedActivityCode])
+  }, [selectedActivityCode, reloadCount])
 
   // Exact canonical identity against the loaded list: `HTTPS://Content.test/a`
   // is the stored `https://content.test/a`, not a new activity. This is not a
   // search or a near-match suggestion. Only valid instructor input can be
   // registered, so a spaced or query-bearing value is never announced as new.
+  // Without a loaded list nothing can be called new.
   const isNewUrl = useMemo(() => {
+    if (loadFailure != null) return false
     const result = validateInstructorActivityUrl(inputValue)
     if (!result.ok) return false
     const key = result.url
     return !activities.some((a) => normalizeActivityUrl(a.url) === key)
-  }, [inputValue, activities])
+  }, [inputValue, activities, loadFailure])
 
   const autocompleteItems = useMemo<ActivityAutocompleteItem[]>(() => {
     const urlPrefix = selectedActivityCode?.url_prefix?.trim() ?? ''
@@ -262,6 +291,22 @@ export function DeepLinkingForm({
                         </div>
                       ) : (
                         <>
+                          {loadFailure != null && (
+                            <Alert intent="warning" className="mb-3">
+                              <span>{LOAD_FAILURE[loadFailure]}</span>
+                              {loadFailure !== 'ended' && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outlined"
+                                  className="ml-2"
+                                  onClick={() => setReloadCount((count) => count + 1)}
+                                >
+                                  Retry
+                                </Button>
+                              )}
+                            </Alert>
+                          )}
                           <Autocomplete<ActivityAutocompleteItem>
                             key={activityCode}
                             id="activity_url_autocomplete"
