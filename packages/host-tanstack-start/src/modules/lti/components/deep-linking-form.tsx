@@ -10,6 +10,7 @@ import {
 } from 'react'
 
 import {
+  Alert,
   Autocomplete,
   AutocompleteItem,
   Button,
@@ -190,6 +191,17 @@ export function DeepLinkingForm({
   const activityCodeError =
     localErrors.activity_code_id ??
     (submittedCode ? formState.errors?.activity_code_id?.[0] : undefined)
+  // A failure no field error explains -- the session ended or changed, or the
+  // server failed -- would otherwise leave the form silent, so it shows the
+  // state's own message. A field error already says what to fix; its summary
+  // message ("Invalid activity URL.") would only repeat it.
+  const formMessage =
+    formState.status === 'failed' &&
+    !isPending &&
+    formState.errors?.activity_url == null &&
+    formState.errors?.activity_code_id == null
+      ? formState.message
+      : undefined
   const activityUrlHelpText =
     selectedActivityCode?.url_prefix != null && selectedActivityCode.url_prefix.length > 0
       ? `Required URL prefix: ${selectedActivityCode.url_prefix}`
@@ -205,6 +217,11 @@ export function DeepLinkingForm({
             <Image src={logoBlack} width={70} alt="Modulus" />{' '}
             <span>Create Modulus Activity Link</span>
           </h2>
+          {formMessage != null && formMessage.length > 0 && (
+            <Alert intent="danger" className="mb-4">
+              <span>{formMessage}</span>
+            </Alert>
+          )}
           <form noValidate onSubmit={handleSubmit}>
             <input type="hidden" id="launch_id" name="launch_id" value={launchId} />
             <input type="hidden" name="activity_code_id" value={selectedActivityCode?.id ?? ''} />

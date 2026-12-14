@@ -538,6 +538,40 @@ describe('DeepLinkingForm', () => {
     })
 
     test.each([
+      ['an ended session', 'Your session has ended. Please relaunch the activity from Canvas.'],
+      ['a server error', 'An error occurred.'],
+    ])(
+      'shows the message of a failure with no field error (%s), keeping input and code',
+      async (_, message) => {
+        mocks.deepLinking.mockResolvedValueOnce({ errors: {}, message, status: 'failed' })
+
+        await selectCode('no-prefix')
+        await type('https://content.test/lesson')
+        await clickSubmit()
+
+        expect(text()).toContain(message)
+        expect(urlError()).toBeNull()
+        expect(codeError()).toBeNull()
+        expect(input().value).toBe('https://content.test/lesson')
+        expect(codeSelect().value).toBe('no-prefix')
+        expect(submitButton().disabled).toBe(false)
+      }
+    )
+
+    test('a field error is not repeated by its summary message', async () => {
+      mocks.deepLinking.mockResolvedValueOnce(
+        failure({ activity_url: [MISMATCH] }, 'Invalid activity URL.')
+      )
+
+      await selectCode('no-prefix')
+      await type('https://content.test/course/typed')
+      await clickSubmit()
+
+      expect(urlError()).toBe(MISMATCH)
+      expect(text()).not.toContain('Invalid activity URL.')
+    })
+
+    test.each([
       ['the url', { activity_url: [MISMATCH] }, 'Invalid activity URL.'],
       ['the code', { activity_code_id: [INVALID_PREFIX] }, 'Invalid activity code.'],
     ] as [string, DeepLinkingFormState['errors'], string][])(
