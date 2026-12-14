@@ -10,6 +10,7 @@
     "Sign In": "Iniciar Sesión",
     "Sign Up": "Registrarse",
     "Sign Out": "Cerrar Sesión",
+    "signingOut": "Cerrando sesión…",
     "Account menu": "Menú de la cuenta"
   },
   "auth": {
@@ -29,6 +30,7 @@
     "Sign up": "Registrarse",
     "Sign Up": "Registrarse",
     "Sign Out": "Cerrar Sesión",
+    "signingOut": "Cerrando sesión…",
     "Submit": "Enviar",
     "Cancel": "Cancelar",
     "Sign in with email and password": "Iniciar sesión con correo electrónico y contraseña",

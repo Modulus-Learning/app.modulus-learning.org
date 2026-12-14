@@ -10,6 +10,7 @@
     "Sign In": "Sign In",
     "Sign Up": "Sign Up",
     "Sign Out": "Sign Out",
+    "signingOut": "Signing out…",
     "Account menu": "Account menu"
   },
   "auth": {
@@ -29,6 +30,7 @@
     "Sign up": "Sign up",
     "Sign Up": "Sign Up",
     "Sign Out": "Sign Out",
+    "signingOut": "Signing out…",
     "Submit": "Submit",
     "Cancel": "Cancel",
     "Sign in with email and password": "Sign in with email and password",
