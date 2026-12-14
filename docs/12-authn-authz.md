@@ -347,7 +347,11 @@ Renewal happens in three places:
 - **On a server render** of a protected page with a renewable session, the
   server cannot renew on the browser's behalf, so it redirects to a small
   bootstrap page — `/auth/renew` (learner) or `/admin/renew` — which renews in the
-  browser and returns to the page. A `_renewed=1` marker stops a loop.
+  browser and returns to the page with a `_renewed=1` marker. If the session
+  is still expired on that return, the renewed cookies didn't stick, so the
+  page goes to [recovery](#recovery-sign-in-or-relaunch) instead of looping
+  back to the bootstrap. If it is valid, the page redirects to the same URL
+  without the marker, so a later reload renews normally.
 - **On a server-function call** that meets an expired session — the renewal
   boundary, next.
 

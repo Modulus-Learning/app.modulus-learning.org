@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest'
 
-import { bootstrapStep, ssrRecoveryHref } from './bootstrap'
+import { bootstrapStep, hasRenewedMarker, markerFreeHref, ssrRecoveryHref } from './bootstrap'
 
-describe('ssrRecoveryHref (server-render recovery, bounded by the URL marker)', () => {
+describe('ssrRecoveryHref (server-render recovery)', () => {
   test('first expiry on a navigation → the bootstrap, carrying the return path', () => {
     expect(ssrRecoveryHref('user', '/dashboard/x?y=1')).toBe(
       '/auth/renew?return=%2Fdashboard%2Fx%3Fy%3D1'
@@ -10,17 +10,35 @@ describe('ssrRecoveryHref (server-render recovery, bounded by the URL marker)', 
     expect(ssrRecoveryHref('admin', '/admin/users')).toBe('/admin/renew?return=%2Fadmin%2Fusers')
   })
 
-  test('still expired after coming back from the bootstrap → sign-in, never a loop', () => {
-    expect(ssrRecoveryHref('user', '/dashboard?_renewed=1')).toBe(
-      '/sign-in?callbackUrl=%2Fdashboard'
-    )
-    expect(ssrRecoveryHref('admin', '/admin/users?_renewed=1')).toBe(
-      '/admin/sign-in?callbackUrl=%2Fadmin%2Fusers'
+  test('the return path never carries a marker into the bootstrap', () => {
+    expect(ssrRecoveryHref('user', '/dashboard?_renewed=1&y=1')).toBe(
+      '/auth/renew?return=%2Fdashboard%3Fy%3D1'
     )
   })
 
   test('an unsafe path falls back to the domain default', () => {
     expect(ssrRecoveryHref('user', '//evil.test/x')).toBe('/auth/renew?return=%2Fdashboard')
+  })
+})
+
+describe('the _renewed marker', () => {
+  test('hasRenewedMarker reads it from the query, wherever it sits', () => {
+    expect(hasRenewedMarker('/dashboard?_renewed=1')).toBe(true)
+    expect(hasRenewedMarker('/dashboard?tab=1&_renewed=1#top')).toBe(true)
+    expect(hasRenewedMarker('/dashboard?tab=1')).toBe(false)
+    expect(hasRenewedMarker('/dashboard/_renewed')).toBe(false)
+  })
+
+  test('markerFreeHref drops only the marker, keeping the path, query and hash', () => {
+    expect(markerFreeHref('user', '/es/dashboard?tab=1&_renewed=1#top')).toBe(
+      '/es/dashboard?tab=1#top'
+    )
+    expect(markerFreeHref('admin', '/admin/users?_renewed=1')).toBe('/admin/users')
+  })
+
+  test('markerFreeHref replaces an unsafe path with the domain default', () => {
+    expect(markerFreeHref('user', '//evil.test/x?_renewed=1')).toBe('/dashboard')
+    expect(markerFreeHref('admin', 'https://evil.test/?_renewed=1')).toBe('/admin')
   })
 })
 

@@ -63,7 +63,13 @@ const setup = (renewals: RenewalOutcome[]) => {
     getParentRoute: () => rootRoute,
     id: 'protected',
     beforeLoad: async () => {
-      const decision = await resolveGuardedSession({ domain: 'user', load, renew, isServer: false })
+      const decision = await resolveGuardedSession({
+        domain: 'user',
+        load,
+        renew,
+        isServer: false,
+        requestedPath: '/dashboard',
+      })
       if (decision.kind !== 'session') throw redirect({ href: '/sign-in' })
       return { session: decision.session }
     },

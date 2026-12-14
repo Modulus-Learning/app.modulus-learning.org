@@ -9,9 +9,16 @@ import type { RenewalOutcome } from './renewal'
  * so it redirects to a chromeless bootstrap page that renews and returns.
  *
  * The `_renewed=1` marker on the return URL bounds this to one bootstrap per
- * navigation: a server render that finds the session still expired AND sees
- * the marker sends the user to sign-in instead of back to the bootstrap. The
- * marker lives in the URL so the guard holds without any storage.
+ * navigation. `resolveGuardedSession` reads it on the server render that
+ * follows:
+ *
+ * - still expired: the renewed cookies didn't stick, and another bootstrap
+ *   would loop, so the layout's recovery decision applies instead;
+ * - signed in: the render redirects to the same URL without the marker, so a
+ *   reload or bookmark after a later expiry gets a bootstrap of its own.
+ *
+ * The marker lives in the URL so the guard holds without any storage: the
+ * case it guards is the one where cookies don't work.
  */
 
 export const RENEWED_MARKER = '_renewed'
@@ -54,17 +61,26 @@ export const signInHref = (domain: SessionDomain, returnTo: string, recovery?: R
   return `${SIGN_IN_PATH[domain]}?${params}`
 }
 
+/** Whether a requested path came back from the bootstrap. */
+export const hasRenewedMarker = (requestedPath: string): boolean =>
+  new URL(requestedPath, 'http://internal').searchParams.has(RENEWED_MARKER)
+
 /**
- * Where a server render with an expired-but-renewable session should send the
- * browser: the bootstrap, unless this navigation already came back from it.
+ * Where a server render with an expired-but-renewable session sends the
+ * browser: the bootstrap, returning to the requested path. A caller that
+ * finds the marker doesn't come here (see `resolveGuardedSession`).
  */
 export const ssrRecoveryHref = (domain: SessionDomain, requestedPath: string): string => {
-  const returnTo = safeCallbackPath(requestedPath, DEFAULT_RETURN[domain])
-  if (new URL(returnTo, 'http://internal').searchParams.has(RENEWED_MARKER)) {
-    return signInHref(domain, returnTo)
-  }
+  const returnTo = stripMarker(safeCallbackPath(requestedPath, DEFAULT_RETURN[domain]))
   return `${BOOTSTRAP_PATH[domain]}?return=${encodeURIComponent(returnTo)}`
 }
+
+/**
+ * The requested path without the marker, once the session it guarded is
+ * valid. Checked like any return path, since it comes from the request.
+ */
+export const markerFreeHref = (domain: SessionDomain, requestedPath: string): string =>
+  stripMarker(safeCallbackPath(requestedPath, DEFAULT_RETURN[domain]))
 
 export type BootstrapStep =
   | { kind: 'navigate'; href: string }

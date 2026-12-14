@@ -1,3 +1,4 @@
+import { hasRenewedMarker, markerFreeHref, ssrRecoveryHref } from '@/lib/session/bootstrap'
 import { isFramed } from '@/lib/session/recovery'
 import { SESSION_UNAVAILABLE_MESSAGE, SessionUnavailableError } from '@/lib/session/replay'
 import {
@@ -16,8 +17,13 @@ import type { RenewalOutcome } from '@/lib/session/renewal'
  *
  * - A valid session continues.
  * - An expired but renewable session renews: on a server render through the
- *   bootstrap page (`ssr-recovery`); on client navigation in the browser,
+ *   bootstrap page (a `redirect`); on client navigation in the browser,
  *   through the coordination queue.
+ * - A server render that came back from the bootstrap (the `_renewed` marker,
+ *   `./bootstrap`) never bootstraps again. Still expired, it is `anonymous`
+ *   with the navigation's framing, so the layout's recovery decision applies
+ *   (inside the Canvas frame, relaunch, not a sign-in page the frame can't
+ *   show). Signed in, it redirects to the URL without the marker.
  * - A renewal that fails for a transient reason (network, 5xx), or a
  *   snapshot that reports an outage, throws `SessionRenewalUnavailable`: the
  *   layout shows a manual retry, never the sign-in page, and no cookie is
@@ -104,13 +110,16 @@ export const requireAvailable = <T extends { unavailable: boolean }>(snapshot: T
 export type GuardDecision<TSession> =
   | { kind: 'session'; session: TSession }
   | { kind: 'anonymous'; hint?: SessionHint; framed: boolean }
-  | { kind: 'ssr-recovery' }
+  // Server render only: to the bootstrap, or to the URL without the marker.
+  | { kind: 'redirect'; href: string }
 
 export const resolveGuardedSession = async <TSession>(args: {
   domain: SessionDomain
   load: () => Promise<SessionSnapshot<TSession>>
   renew: () => Promise<RenewalOutcome>
   isServer: boolean
+  /** The visible path and search being loaded; on a server render, the return path. */
+  requestedPath: string
   /** The browser's framing check; `isFramed` unless a test supplies one. */
   framed?: () => boolean
 }): Promise<GuardDecision<BrowserSession<TSession>>> => {
@@ -122,10 +131,16 @@ export const resolveGuardedSession = async <TSession>(args: {
   ): { kind: 'anonymous'; hint?: SessionHint; framed: boolean } =>
     hint == null ? { kind: 'anonymous', framed } : { kind: 'anonymous', hint, framed }
 
+  // Only a server render can be the one the bootstrap returned to.
+  const backFromBootstrap = args.isServer && hasRenewedMarker(args.requestedPath)
+
   let snapshot = await args.load()
   if (snapshot.unavailable) throw new SessionRenewalUnavailable(args.domain)
   if (snapshot.session == null && snapshot.renewable) {
-    if (args.isServer) return { kind: 'ssr-recovery' }
+    if (backFromBootstrap) return anonymous(snapshot.hint, snapshot.framed)
+    if (args.isServer) {
+      return { kind: 'redirect', href: ssrRecoveryHref(args.domain, args.requestedPath) }
+    }
     const outcome = await args.renew()
     if (outcome.status === 'transient') throw new SessionRenewalUnavailable(args.domain)
     // The renewal's hint explains the end; the snapshot read before it is stale.
@@ -133,7 +148,9 @@ export const resolveGuardedSession = async <TSession>(args: {
     snapshot = await args.load()
     if (snapshot.unavailable) throw new SessionRenewalUnavailable(args.domain)
   }
-  return snapshot.session == null
-    ? anonymous(snapshot.hint, framedNow(snapshot.framed))
-    : { kind: 'session', session: snapshot.session }
+  if (snapshot.session == null) return anonymous(snapshot.hint, framedNow(snapshot.framed))
+  if (backFromBootstrap) {
+    return { kind: 'redirect', href: markerFreeHref(args.domain, args.requestedPath) }
+  }
+  return { kind: 'session', session: snapshot.session }
 }

@@ -8,7 +8,7 @@ import {
 import { i18nConfig } from '@/i18n/i18n-config'
 import { localeOutputRewrite } from '@/i18n/locale-rewrite'
 import { pageHead } from '@/lib/head'
-import { signInHref, ssrRecoveryHref } from '@/lib/session/bootstrap'
+import { signInHref } from '@/lib/session/bootstrap'
 import { renewInBrowser } from '@/lib/session/browser-renewal'
 import { recoveryFor } from '@/lib/session/recovery'
 import { SessionEndedError } from '@/lib/session/replay'
@@ -52,10 +52,9 @@ export const createRoute = <TPath extends keyof FileRoutesByPath>(path: TPath) =
         load: () => getUserSessionFn(),
         renew: () => renewInBrowser('user'),
         isServer: typeof window === 'undefined',
+        requestedPath: `${path}${visible.search}`,
       })
-      if (decision.kind === 'ssr-recovery') {
-        throw redirect({ href: ssrRecoveryHref('user', `${path}${visible.search}`) })
-      }
+      if (decision.kind === 'redirect') throw redirect({ href: decision.href })
 
       const required = REQUIRED_ABILITY.find(([pattern]) => pattern.test(clean))?.[1]
       if (decision.kind === 'anonymous') {

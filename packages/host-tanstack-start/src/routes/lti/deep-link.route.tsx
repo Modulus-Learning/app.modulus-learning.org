@@ -7,7 +7,6 @@ import {
 
 import { z } from 'zod'
 
-import { ssrRecoveryHref } from '@/lib/session/bootstrap'
 import { renewInBrowser } from '@/lib/session/browser-renewal'
 import { recoveryFor } from '@/lib/session/recovery'
 import { SessionEndedError } from '@/lib/session/replay'
@@ -33,12 +32,9 @@ export const createRoute = <TPath extends keyof FileRoutesByPath>(path: TPath) =
         load: () => getUserSessionFn(),
         renew: () => renewInBrowser('user'),
         isServer: typeof window === 'undefined',
+        requestedPath: `${location.pathname}${location.searchStr}`,
       })
-      if (decision.kind === 'ssr-recovery') {
-        throw redirect({
-          href: ssrRecoveryHref('user', `${location.pathname}${location.searchStr}`),
-        })
-      }
+      if (decision.kind === 'redirect') throw redirect({ href: decision.href })
       // The picker is always framed, so in practice this is the relaunch view.
       if (decision.kind === 'anonymous') {
         throw new SessionEndedError(

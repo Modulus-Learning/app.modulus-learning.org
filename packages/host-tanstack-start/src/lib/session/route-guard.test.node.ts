@@ -27,7 +27,8 @@ const run = (
   snapshots: Array<Partial<Snapshot>>,
   outcome: RenewalOutcome,
   isServer = false,
-  framed?: () => boolean
+  framed?: () => boolean,
+  requestedPath = '/dashboard'
 ) => {
   const queue = snapshots.map(snap)
   const load = vi.fn(async () => queue.shift() ?? snap({}))
@@ -35,7 +36,14 @@ const run = (
   return {
     load,
     renew,
-    decision: resolveGuardedSession({ domain: 'user', load, renew, isServer, framed }),
+    decision: resolveGuardedSession({
+      domain: 'user',
+      load,
+      renew,
+      isServer,
+      framed,
+      requestedPath,
+    }),
   }
 }
 
@@ -52,13 +60,16 @@ describe('resolveGuardedSession', () => {
     expect(renew).not.toHaveBeenCalled()
   })
 
-  test('renewable on a server render → ssr-recovery, no renewal attempted', async () => {
+  test('renewable on a server render → the bootstrap, no renewal attempted', async () => {
     const { decision, renew } = run(
       [{ session: null, renewable: true }],
       { status: 'terminal' },
       true
     )
-    expect(await decision).toEqual({ kind: 'ssr-recovery' })
+    expect(await decision).toEqual({
+      kind: 'redirect',
+      href: '/auth/renew?return=%2Fdashboard',
+    })
     expect(renew).not.toHaveBeenCalled()
   })
 
@@ -146,6 +157,82 @@ describe('resolveGuardedSession framing for the recovery decision', () => {
       () => true
     )
     expect(await decision).toEqual({ kind: 'anonymous', hint: { origin: 'lti' }, framed: true })
+  })
+})
+
+describe('resolveGuardedSession after the bootstrap (the _renewed marker)', () => {
+  const MARKED = '/dashboard/x?tab=1&_renewed=1'
+
+  test('signed in → the same URL without the marker', async () => {
+    const { decision, renew } = run([{ session }], { status: 'terminal' }, true, undefined, MARKED)
+    expect(await decision).toEqual({ kind: 'redirect', href: '/dashboard/x?tab=1' })
+    expect(renew).not.toHaveBeenCalled()
+  })
+
+  test('a later expiry on the URL it returned to → the bootstrap again, not sign-in', async () => {
+    // Back from the bootstrap: the marker is dropped.
+    const back = run([{ session }], { status: 'terminal' }, true, undefined, MARKED)
+    const { href } = (await back.decision) as { kind: 'redirect'; href: string }
+    // The access token expires again and the page is reloaded.
+    const reload = run([{ renewable: true }], { status: 'terminal' }, true, undefined, href)
+    expect(await reload.decision).toEqual({
+      kind: 'redirect',
+      href: '/auth/renew?return=%2Fdashboard%2Fx%3Ftab%3D1',
+    })
+  })
+
+  test.each([false, true])(
+    'still expired (cookies did not stick), framed %s → anonymous with the navigation framing, never another bootstrap',
+    async (framed) => {
+      const { decision, renew } = run(
+        [{ renewable: true, framed }],
+        { status: 'renewed', principal },
+        true,
+        undefined,
+        MARKED
+      )
+      expect(await decision).toEqual({ kind: 'anonymous', framed })
+      expect(renew).not.toHaveBeenCalled()
+    }
+  )
+
+  test('a signed-in render without the marker continues', async () => {
+    const { decision } = run([{ session }], { status: 'terminal' }, true, undefined, '/dashboard/x')
+    expect(await decision).toEqual({ kind: 'session', session })
+  })
+
+  test('an unsafe marked path is replaced by the default', async () => {
+    const { decision } = run(
+      [{ session }],
+      { status: 'terminal' },
+      true,
+      undefined,
+      '//evil.test/x?_renewed=1'
+    )
+    expect(await decision).toEqual({ kind: 'redirect', href: '/dashboard' })
+  })
+
+  test('client navigation ignores the marker and renews in the browser', async () => {
+    const { decision, renew } = run(
+      [{ renewable: true }, { session }],
+      { status: 'renewed', principal },
+      false,
+      () => false,
+      MARKED
+    )
+    expect(await decision).toEqual({ kind: 'session', session })
+    expect(renew).toHaveBeenCalledTimes(1)
+  })
+
+  test('an outage after the bootstrap is still the retry error', async () => {
+    const { decision } = run(
+      [{ unavailable: true }],
+      { status: 'terminal' },
+      true,
+      undefined,
+      MARKED
+    )
+    await expect(decision).rejects.toBeInstanceOf(SessionRenewalUnavailable)
   })
 })
 

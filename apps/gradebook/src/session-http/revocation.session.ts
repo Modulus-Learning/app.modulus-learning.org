@@ -12,6 +12,7 @@ import {
   expiredLearnerSession,
   LEARNER,
   learnerSession,
+  learnerToken,
   rawSetCookies,
   request,
   setCookieNamed,
@@ -269,6 +270,42 @@ describe('recovery over HTTP', () => {
 
     expect([302, 307]).toContain(response.status)
     expect(response.headers.get('location')).toMatch(/^\/auth\/renew\?/)
+  })
+
+  // The bootstrap returns to the page with `_renewed=1`. A signed-in render
+  // drops it, so a reload after a later expiry renews again instead of
+  // reading as a renewal that failed to stick.
+  test('back from the bootstrap and signed in: the same URL without the marker', async () => {
+    const response = await request('/dashboard?tab=1&_renewed=1', {
+      headers: { cookie: `user_session=${await learnerToken()}` },
+    })
+
+    expect([302, 307]).toContain(response.status)
+    expect(response.headers.get('location')).toBe('/dashboard?tab=1')
+  })
+
+  test('back from the bootstrap and still expired at top level: sign-in with the relaunch note, no second bootstrap', async () => {
+    const { refresh } = await expiredLearnerSession('lti')
+
+    const response = await request('/dashboard?_renewed=1', {
+      headers: { cookie: `user_refresh=${refresh}` },
+    })
+
+    expect([302, 307]).toContain(response.status)
+    expect(response.headers.get('location')).toBe('/sign-in?callbackUrl=%2Fdashboard&ended=unknown')
+  })
+
+  test('back from the bootstrap and still expired inside the Canvas frame: relaunch, not a sign-in the frame cannot show', async () => {
+    const { refresh } = await expiredLearnerSession('lti')
+
+    const response = await request('/dashboard?_renewed=1', {
+      headers: { cookie: `user_refresh=${refresh}`, 'sec-fetch-dest': 'iframe' },
+    })
+    const html = await response.text()
+
+    expect(response.headers.get('location')).toBeNull()
+    expect(html).toContain(RELAUNCH)
+    expect(html).not.toContain('callbackUrl')
   })
 
   // The browser half, what this outcome renders at top level, is the jsdom
