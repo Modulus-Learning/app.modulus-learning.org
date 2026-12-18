@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { boolean, index, integer, pgTable, timestamp, uuid } from 'drizzle-orm/pg-core'
 
 import { adminUsers } from './admin-users.js'
-import { sessionEndReason, sessionOrigin } from './user-sessions.js'
+import { sessionEndReason, sessionOrigin } from './session-enums.js'
 
 /**
  * Admin sessions: one row per admin sign-in, with the same shape and liveness

@@ -1,25 +1,8 @@
 import { sql } from 'drizzle-orm'
-import { boolean, index, integer, pgEnum, pgTable, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { boolean, index, integer, pgTable, timestamp, uuid } from 'drizzle-orm/pg-core'
 
+import { sessionEndReason, sessionOrigin } from './session-enums.js'
 import { users } from './users.js'
-
-/** How a session was created. Admin sessions are always `password`. */
-export const sessionOrigin = pgEnum('session_origin', [
-  'lti',
-  'password',
-  'google',
-  'github',
-  'registration',
-])
-
-/** Why a session ended. */
-export const sessionEndReason = pgEnum('session_end_reason', [
-  'sign_out',
-  'replay',
-  'account_revoked',
-  'replaced',
-  'expired',
-])
 
 /**
  * Learner and instructor sessions: one row per sign-in. Not to be confused

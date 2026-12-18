@@ -3,9 +3,9 @@
 -- committing. Applied only by `modulus db init`, which records every release
 -- script shipped with the same build as already applied.
 
-CREATE TYPE "public"."user_login_outcome" AS ENUM('success', 'failed_no_password', 'failed_bad_password', 'failed_disabled');
 CREATE TYPE "public"."session_end_reason" AS ENUM('sign_out', 'replay', 'account_revoked', 'replaced', 'expired');
 CREATE TYPE "public"."session_origin" AS ENUM('lti', 'password', 'google', 'github', 'registration');
+CREATE TYPE "public"."user_login_outcome" AS ENUM('success', 'failed_no_password', 'failed_bad_password', 'failed_disabled');
 CREATE TABLE "activities" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"url" varchar(255) NOT NULL,
