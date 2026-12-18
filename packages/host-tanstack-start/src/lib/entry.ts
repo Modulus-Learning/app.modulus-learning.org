@@ -168,9 +168,11 @@ const route = async (
 ): Promise<Response> => {
   const { mode } = options
 
-  // An admin instance has no learner home page; send the apex to sign-in.
+  // An admin instance has no learner home page; send the apex to sign-in,
+  // keeping the query: an unconfirmed sign-out's `?signed_out=unconfirmed`
+  // is shown there (Finding 24).
   if (mode === 'admin' && pathWithoutLocale(url.pathname) === '/') {
-    return Response.redirect(new URL('/admin/sign-in', url), 307)
+    return Response.redirect(new URL(`/admin/sign-in${url.search}`, url), 307)
   }
 
   // The gate reads only the URL, so a blocked request's body is never read.

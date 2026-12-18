@@ -6,7 +6,12 @@ import { currentRequestId, getRequestScope } from '@/lib/request-scope'
 import { requiresExpectedPrincipal, type Surface, surfaceGate } from '@/lib/server-fn-guards'
 import { BOUNDARY_HEADER, boundaryDecision, boundaryResponse } from '@/lib/session/boundary'
 import { getAdminSessionState, getUserSessionState } from '@/lib/session/context'
-import { type Principal, principalOf, type SessionDomain } from '@/lib/session/principal'
+import {
+  type Principal,
+  type PrincipalSource,
+  principalOf,
+  type SessionDomain,
+} from '@/lib/session/principal'
 
 /**
  * Server halves of the server-function factory middleware (`@/lib/server-fn`).
@@ -21,8 +26,9 @@ export const enforceSurface = (surface: Surface): void => {
 }
 
 /**
- * Verifies the session before the handler. Throws `renew` / `changed` / 401
- * Responses without running it; otherwise returns the verified session.
+ * Verifies the session before the handler. Throws a marked `renew` /
+ * `changed` / `unauthorized` / `unavailable` Response without running it;
+ * otherwise returns the verified session.
  */
 export const enforceSession = async (
   domain: SessionDomain,
@@ -31,12 +37,22 @@ export const enforceSession = async (
   const state = domain === 'user' ? await getUserSessionState() : await getAdminSessionState()
   const decision = boundaryDecision({
     state: state as typeof state & { status: string },
-    principalOf: (session: { user: { id: string } }) => principalOf(domain, session),
+    // The whole verified payload, so an admin principal gets its `sid`.
+    principalOf: (session: PrincipalSource) => principalOf(domain, session),
     expected,
     requiresExpected: requiresExpectedPrincipal(getRequestScope()?.log.handlerType),
   })
-  if (decision.action !== 'continue') throw boundaryResponse(decision.action)
-  return { session: decision.session, principal: decision.principal }
+  if (decision.action !== 'continue') {
+    throw boundaryResponse(
+      decision.action,
+      decision.action === 'unauthorized' ? decision.hint : undefined
+    )
+  }
+  return {
+    session: decision.session,
+    sessionVersion: decision.sessionVersion,
+    principal: decision.principal,
+  }
 }
 
 /** Removes any boundary signal a handler tried to set (on the response or a thrown Response). */
@@ -45,8 +61,10 @@ export const stripBoundarySignal = (thrown?: unknown): void => {
   removeResponseHeader(BOUNDARY_HEADER)
 }
 
-export const userCoreContext = (session: Parameters<typeof toUserRequestContext>[0]) =>
-  toUserRequestContext(session, currentRequestId())
+export const userCoreContext = (
+  session: Parameters<typeof toUserRequestContext>[0],
+  sessionVersion: number
+) => toUserRequestContext(session, sessionVersion, currentRequestId())
 
 export const adminCoreContext = (session: Parameters<typeof toAdminRequestContext>[0]) =>
   toAdminRequestContext(session, currentRequestId())

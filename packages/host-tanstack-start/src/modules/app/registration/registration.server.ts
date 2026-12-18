@@ -1,12 +1,11 @@
-import { setCookie } from '@tanstack/react-start/server'
-
 import { z } from 'zod'
 
-import { getServerConfig } from '@/config'
 import { getCoreCommands, getCoreRequestContext } from '@/lib/core/start-adapter'
 import { safeCallbackPath } from '@/lib/safe-redirect'
-import { sessionCookieWrites, type TokenPair } from '@/lib/session/cookies'
+import { writeSession } from '@/lib/session/password-sign-in.server'
 import { registrationStep1Schema, registrationStep2Schema, registrationStep3Schema } from './@types'
+import type { TokenPair } from '@/lib/session/cookies'
+import type { Principal } from '@/lib/session/principal'
 import type {
   RegistrationStep1FormState,
   RegistrationStep2FormState,
@@ -68,7 +67,7 @@ export const step2 = async (formData: FormData): Promise<RegistrationStep2FormSt
 
 export const step3 = async (
   formData: FormData
-): Promise<{ state: RegistrationStep3FormState; redirectTo?: string }> => {
+): Promise<{ state: RegistrationStep3FormState; redirectTo?: string; principal?: Principal }> => {
   const validation = registrationStep3Schema.safeParse({
     id: formData.get('id'),
     password: formData.get('password'),
@@ -98,16 +97,11 @@ export const step3 = async (
       },
     }
   }
-  const { userSession, userRefresh } = getServerConfig().cookies
-  for (const { name, value, options } of sessionCookieWrites(
-    result.data as TokenPair,
-    userSession,
-    userRefresh
-  )) {
-    setCookie(name, value, options)
-  }
+  // The new learner session, and its principal for the cross-tab notice.
+  const principal = writeSession(result.data as TokenPair, 'user')
   return {
     state: { errors: {}, status: 'success' },
+    principal,
     redirectTo: safeCallbackPath(validation.data.callback_url, '/?m=welcome'),
   }
 }

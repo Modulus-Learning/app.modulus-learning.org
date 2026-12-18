@@ -234,16 +234,17 @@ way down. They appear as the three branches of the commands facade
   authorization and the ingestion of activity state (page-state snapshots and
   progress).
 
-Each domain has its own token verifier, composed separately so that verification
-can be done without spinning up the full core graph:
+Agent bearer tokens are verified by a verifier composed separately, so that
+ingestion can check a token without spinning up the full core graph:
 
 ```ts
 // packages/core/src/public/tokens.ts (excerpt)
-new Registry()
-  .addClass('user', UserTokenVerifier)
-  .addClass('admin', AdminTokenVerifier)
-  .addClass('agent', AgentTokenVerifier)
+new Registry().addClass('agent', AgentTokenVerifier)
 ```
+
+Learner and admin sessions are not verified this way. Whether a session can
+still be used is a database question, so the host asks core's
+`session.checkAccess` command for each domain instead.
 
 The host constructs the matching `RequestContext` for whichever actor a request
 belongs to — `UserRequestContext`, `AdminRequestContext`, or

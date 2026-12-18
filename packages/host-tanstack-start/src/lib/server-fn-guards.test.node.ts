@@ -23,9 +23,17 @@ describe('surfaceGate', () => {
 
 describe('requireSession', () => {
   test('continues only for a valid session', () => {
-    expect(requireSession({ status: 'valid', session: {}, expiresAtMs: 1 })).toBeNull()
+    expect(
+      requireSession({ status: 'valid', session: {}, expiresAtMs: 1, sessionVersion: 1 })
+    ).toBeNull()
     expect(requireSession({ status: 'renewable' })?.status).toBe(401)
     expect(requireSession({ status: 'anonymous' })?.status).toBe(401)
+  })
+
+  test('an outage is the marked 503, never a 401', () => {
+    const response = requireSession({ status: 'unavailable' })
+    expect(response?.status).toBe(503)
+    expect(response?.headers.get('x-modulus-auth-boundary')).toBe('unavailable')
   })
 })
 

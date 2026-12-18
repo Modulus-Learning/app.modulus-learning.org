@@ -3,6 +3,7 @@ import { z } from 'zod'
 
 import { getCoreCommands, getCoreUserRequestContext } from '@/lib/core/start-adapter'
 import { getServerLogger } from '@/lib/server-logger'
+import { isSessionUnavailable } from '@/lib/session/route-guard'
 import type { AgentErrorSlug } from '@/modules/agent/error-slug'
 
 const errorPageRedirect = (request: Request, code: AgentErrorSlug) =>
@@ -51,7 +52,15 @@ export const handleAgentAuthorize = async (request: Request): Promise<Response> 
   const redirectURL = new URL(redirect_uri)
   const redirectParams = new URLSearchParams(state == null ? {} : { state })
 
-  type OAuthError = 'invalid_request' | 'access_denied' | 'unauthorized_client' | 'server_error'
+  // RFC 6749 §4.1.2.1. The agent treats `access_denied` as an ended session
+  // and every other listed error as a failure, so an outage is
+  // `temporarily_unavailable`, never `access_denied`.
+  type OAuthError =
+    | 'invalid_request'
+    | 'access_denied'
+    | 'unauthorized_client'
+    | 'server_error'
+    | 'temporarily_unavailable'
   const bounceWithError = (error: OAuthError) => {
     redirectParams.set('error', error)
     redirectURL.search = redirectParams.toString()
@@ -78,7 +87,13 @@ export const handleAgentAuthorize = async (request: Request): Promise<Response> 
     'agent authorization scope selected'
   )
 
-  const userAuth = await getCoreUserRequestContext()
+  let userAuth: Awaited<ReturnType<typeof getCoreUserRequestContext>>
+  try {
+    userAuth = await getCoreUserRequestContext()
+  } catch (error) {
+    if (isSessionUnavailable(error)) return bounceWithError('temporarily_unavailable')
+    throw error
+  }
   if (userAuth == null) {
     return bounceWithError('access_denied')
   }

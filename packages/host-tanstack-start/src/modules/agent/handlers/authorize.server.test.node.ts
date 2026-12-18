@@ -17,6 +17,7 @@ vi.mock('@/lib/server-logger', () => ({
   getServerLogger: () => ({ info: mocks.loggerInfo, warn: mocks.loggerWarn }),
 }))
 
+import { SessionUnavailableError } from '@/lib/session/replay'
 import { handleAgentAuthorize as GET } from './authorize.server'
 
 const SCOPE_ID = '019c3298-2644-72f8-83c6-cdc77cc2d90e'
@@ -293,6 +294,27 @@ describe('agent authorization error bounces', () => {
     expect(location.searchParams.get('error')).toBe('access_denied')
     expect(location.searchParams.get('state')).toBe('state-value')
     expect(mocks.createAuthCode).not.toHaveBeenCalled()
+  })
+
+  test('bounces with temporarily_unavailable, not access_denied, during a session outage', async () => {
+    // The agent reads `access_denied` as an ended session and prompts a
+    // relaunch; an outage must read as a failure worth retrying.
+    mocks.getCoreUserRequestContext.mockRejectedValue(new SessionUnavailableError())
+
+    const response = await GET(makeRequestWith({}))
+
+    const location = locationOf(response)
+    expect(location.searchParams.get('error')).toBe('temporarily_unavailable')
+    expect(location.searchParams.get('state')).toBe('state-value')
+    expect(location.searchParams.get('code')).toBeNull()
+    expect(mocks.createAuthCode).not.toHaveBeenCalled()
+  })
+
+  test('an error that is not a session outage still propagates', async () => {
+    const failure = new Error('unexpected')
+    mocks.getCoreUserRequestContext.mockRejectedValue(failure)
+
+    await expect(GET(makeRequestWith({}))).rejects.toBe(failure)
   })
 
   test('bounces with unauthorized_client, not access_denied, for a denied activity url', async () => {

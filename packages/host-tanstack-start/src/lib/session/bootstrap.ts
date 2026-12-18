@@ -1,4 +1,5 @@
 import { safeCallbackPath } from '@/lib/safe-redirect'
+import { endedParamFor, isRelaunch, type Recovery, recoveryFor } from './recovery'
 import type { SessionDomain } from './principal'
 import type { RenewalOutcome } from './renewal'
 
@@ -8,9 +9,16 @@ import type { RenewalOutcome } from './renewal'
  * so it redirects to a chromeless bootstrap page that renews and returns.
  *
  * The `_renewed=1` marker on the return URL bounds this to one bootstrap per
- * navigation: a server render that finds the session still expired AND sees
- * the marker sends the user to sign-in instead of back to the bootstrap. The
- * marker lives in the URL so the guard holds without any storage.
+ * navigation. `resolveGuardedSession` reads it on the server render that
+ * follows:
+ *
+ * - still expired: the renewed cookies didn't stick, and another bootstrap
+ *   would loop, so the layout's recovery decision applies instead;
+ * - signed in: the render redirects to the same URL without the marker, so a
+ *   reload or bookmark after a later expiry gets a bootstrap of its own.
+ *
+ * The marker lives in the URL so the guard holds without any storage: the
+ * case it guards is the one where cookies don't work.
  */
 
 export const RENEWED_MARKER = '_renewed'
@@ -42,24 +50,42 @@ const withMarker = (path: string): string => {
   return `${url.pathname}${url.search}${url.hash}`
 }
 
-const signInHref = (domain: SessionDomain, returnTo: string) =>
-  `${SIGN_IN_PATH[domain]}?callbackUrl=${encodeURIComponent(stripMarker(returnTo))}`
+/**
+ * The sign-in page for a domain, returning to `returnTo`. A recovery adds its
+ * `?ended=` value, so the page shows the same explanation (see `./recovery`).
+ */
+export const signInHref = (domain: SessionDomain, returnTo: string, recovery?: Recovery) => {
+  const params = new URLSearchParams({ callbackUrl: stripMarker(returnTo) })
+  const ended = recovery == null ? undefined : endedParamFor(recovery)
+  if (ended != null) params.set('ended', ended)
+  return `${SIGN_IN_PATH[domain]}?${params}`
+}
+
+/** Whether a requested path came back from the bootstrap. */
+export const hasRenewedMarker = (requestedPath: string): boolean =>
+  new URL(requestedPath, 'http://internal').searchParams.has(RENEWED_MARKER)
 
 /**
- * Where a server render with an expired-but-renewable session should send the
- * browser: the bootstrap, unless this navigation already came back from it.
+ * Where a server render with an expired-but-renewable session sends the
+ * browser: the bootstrap, returning to the requested path. A caller that
+ * finds the marker doesn't come here (see `resolveGuardedSession`).
  */
 export const ssrRecoveryHref = (domain: SessionDomain, requestedPath: string): string => {
-  const returnTo = safeCallbackPath(requestedPath, DEFAULT_RETURN[domain])
-  if (new URL(returnTo, 'http://internal').searchParams.has(RENEWED_MARKER)) {
-    return signInHref(domain, returnTo)
-  }
+  const returnTo = stripMarker(safeCallbackPath(requestedPath, DEFAULT_RETURN[domain]))
   return `${BOOTSTRAP_PATH[domain]}?return=${encodeURIComponent(returnTo)}`
 }
 
+/**
+ * The requested path without the marker, once the session it guarded is
+ * valid. Checked like any return path, since it comes from the request.
+ */
+export const markerFreeHref = (domain: SessionDomain, requestedPath: string): string =>
+  stripMarker(safeCallbackPath(requestedPath, DEFAULT_RETURN[domain]))
+
 export type BootstrapStep =
   | { kind: 'navigate'; href: string }
-  | { kind: 'session-unavailable' }
+  // The relaunch view; at top level after an LTI session, with a sign-in link.
+  | { kind: 'relaunch'; signInHref?: string }
   | { kind: 'retry' }
 
 /** What the bootstrap page does with a renewal outcome. */
@@ -74,12 +100,21 @@ export const bootstrapStep = (args: {
     case 'renewed':
     case 'unchanged':
       return { kind: 'navigate', href: withMarker(stripMarker(returnTo)) }
-    case 'terminal':
-      // LTI-provisioned learners have no password, so sign-in inside the
-      // Canvas frame is a dead end: show the relaunch message instead.
-      return args.framed && args.domain === 'user'
-        ? { kind: 'session-unavailable' }
-        : { kind: 'navigate', href: signInHref(args.domain, returnTo) }
+    case 'terminal': {
+      // Every terminal outcome goes through the recovery decision.
+      const recovery = recoveryFor({
+        domain: args.domain,
+        framed: args.framed,
+        hint: args.outcome.hint,
+      })
+      if (recovery === 'relaunch') return { kind: 'relaunch' }
+      // The relaunch view itself, not a redirect to sign-in: the user can
+      // still choose sign-in from it.
+      if (isRelaunch(recovery)) {
+        return { kind: 'relaunch', signInHref: signInHref(args.domain, returnTo) }
+      }
+      return { kind: 'navigate', href: signInHref(args.domain, returnTo, recovery) }
+    }
     case 'transient':
       return { kind: 'retry' }
   }

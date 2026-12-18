@@ -30,6 +30,13 @@ export const readCoreEnv = (env: Env) => {
         renewAfterSeconds: env.AGENT_JWT_RENEW_AFTER_SECONDS,
       },
     },
+    sessions: {
+      userLtiMaxAgeSeconds: env.USER_LTI_SESSION_MAX_AGE_SECONDS,
+      userMaxAgeSeconds: env.USER_SESSION_MAX_AGE_SECONDS,
+      adminMaxAgeSeconds: env.ADMIN_SESSION_MAX_AGE_SECONDS,
+      userRefreshGraceSeconds: env.USER_SESSION_REFRESH_GRACE_SECONDS,
+      retentionSeconds: env.SESSION_RETENTION_SECONDS,
+    },
     jobs: {
       housekeepingIntervalSeconds: env.HOUSEKEEPING_INTERVAL_SECONDS,
     },

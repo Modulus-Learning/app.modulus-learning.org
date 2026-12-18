@@ -170,8 +170,9 @@ modulus_launch_type)` — only known combinations are accepted:
 All three resolve the launching user through **`LtiSignInService`** (resolve by
 `(iss, sub)` → by email → auto-provision; instructor vs. learner decided by
 `isInstructor()` over the LTI roles claim — see
-[AUTHN-AUTHZ → Learner sessions](./12-authn-authz.md#learner-sessions-appsession))
-and mint Modulus session tokens.
+[AUTHN-AUTHZ → Issuing a Session](./12-authn-authz.md#issuing-a-session))
+and create a Modulus session with `origin = 'lti'`, which lasts 48 hours by
+default.
 
 `handleActivityLaunch` also resolves an academic scope from the **verified**
 launch. Canvas links created by current deep linking request four custom
@@ -632,7 +633,6 @@ that case.
   `Completed`; whether/when it should is a `TODO`.
 - **Stored-launch shape.** Deep-link launches are persisted as a JSON blob;
   picking out only the needed fields into columns is noted.
-- **Nonce cleanup.** Used nonces are marked but not yet pruned.
 - **Hosted-Canvas `sso.*` defaults are not yet exercised live.** The adapter's
   `sso.*` hosts for the authorization endpoint, token endpoint, JWKS URI and
   token `aud` follow Instructure's published guidance. No launch or

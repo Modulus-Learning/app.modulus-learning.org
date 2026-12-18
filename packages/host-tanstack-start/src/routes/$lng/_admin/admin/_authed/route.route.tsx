@@ -8,8 +8,9 @@ import {
 import { i18nConfig } from '@/i18n/i18n-config'
 import { localeOutputRewrite } from '@/i18n/locale-rewrite'
 import { pageHead } from '@/lib/head'
-import { ssrRecoveryHref } from '@/lib/session/bootstrap'
+import { signInHref } from '@/lib/session/bootstrap'
 import { renewInBrowser } from '@/lib/session/browser-renewal'
+import { recoveryFor } from '@/lib/session/recovery'
 import { resolveGuardedSession } from '@/lib/session/route-guard'
 import { SessionGuardError } from '@/lib/session/session-retry'
 import { getAdminSessionFn } from '@/modules/admin/session/session-state'
@@ -17,7 +18,8 @@ import type { RouteParams } from '@/lib/route-params'
 
 /**
  * The authenticated admin area. Replaces the Next `withAdminAuth` proxy layer:
- * no admin session → `/admin/sign-in?callbackUrl=…` (locale-prefixed); a
+ * no admin session → `/admin/sign-in?callbackUrl=…` (locale-prefixed, with
+ * `&ended=replay` when the session ended as a replay, plan Decision 11); a
  * session without `access_admin` → home. An expired but renewable session
  * renews in place on client navigation, or via the bootstrap on a server
  * render (spec: Authentication And Sessions, item 5).
@@ -36,16 +38,18 @@ export const createRoute = <TPath extends keyof FileRoutesByPath>(path: TPath) =
         load: () => getAdminSessionFn(),
         renew: () => renewInBrowser('admin'),
         isServer: typeof window === 'undefined',
+        requestedPath: `${visible.pathname}${visible.search}`,
       })
-      if (decision.kind === 'ssr-recovery') {
-        throw redirect({
-          href: ssrRecoveryHref('admin', `${visible.pathname}${visible.search}`),
-        })
-      }
+      if (decision.kind === 'redirect') throw redirect({ href: decision.href })
 
       if (decision.kind === 'anonymous') {
+        const recovery = recoveryFor({
+          domain: 'admin',
+          framed: decision.framed,
+          hint: decision.hint,
+        })
         throw redirect({
-          href: `${localePrefix}/admin/sign-in?callbackUrl=${encodeURIComponent(visible.pathname)}`,
+          href: `${localePrefix}${signInHref('admin', visible.pathname, recovery)}`,
         })
       }
       if (!decision.session.abilities?.includes('access_admin')) {

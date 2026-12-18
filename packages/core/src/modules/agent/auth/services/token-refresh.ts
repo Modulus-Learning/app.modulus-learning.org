@@ -45,6 +45,14 @@ export class TokenRefreshService extends BaseService {
       }).log(this.logger)
     }
 
+    // An account-wide revocation (password change or reset, `setPassword`,
+    // disablement, LTI unlink) advanced the version: the token's session is over.
+    if (user.session_version !== auth.sv) {
+      throw ERR_UNAUTHORIZED({
+        message: 'session version changed',
+      }).log(this.logger)
+    }
+
     const activity = await this.queries.getActivity(auth.activity_id)
     if (activity == null) {
       throw ERR_UNAUTHORIZED({
@@ -53,6 +61,11 @@ export class TokenRefreshService extends BaseService {
       }).log(this.logger)
     }
 
-    return await this.tokenIssuer.createAccessToken({ user, activity, scope_id: auth.scope_id })
+    return await this.tokenIssuer.createAccessToken({
+      user,
+      activity,
+      scope_id: auth.scope_id,
+      sv: auth.sv,
+    })
   }
 }

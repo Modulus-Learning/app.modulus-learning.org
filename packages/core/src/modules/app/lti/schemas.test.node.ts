@@ -111,7 +111,7 @@ describe('LtiCommands.handleDeepLink validation', () => {
 
     const ctx = {
       requestId: 'request-1',
-      userAuth: new UserAuth(uuidv7(), ['activity_codes:update_own']),
+      userAuth: new UserAuth(uuidv7(), ['activity_codes:update_own'], 1),
     }
     return { commands, ctx, handlerInputs }
   }

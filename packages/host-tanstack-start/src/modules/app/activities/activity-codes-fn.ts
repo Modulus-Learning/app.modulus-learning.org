@@ -6,7 +6,9 @@ import type { ActivityCode } from './@types'
 /**
  * The signed-in instructor's activity codes, for the LTI deep-linking page.
  * Returns null without a session; the page treats that as the Next page's
- * "Unauthenticated" error.
+ * "Unauthenticated" error. An outage is not "no session": the getter's
+ * `SessionUnavailableError` propagates, and the page's `SessionGuardError`
+ * shows the retry view.
  */
 export const listActivityCodesFn = createServerFn({ method: 'GET' })
   .middleware([frontendSurfaceMiddleware])

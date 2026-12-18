@@ -30,6 +30,7 @@ import type { UserAuth } from '@/lib/auth.js'
 import type { TXManager } from '@/lib/db-manager.js'
 import type { Mailer } from '@/lib/email/services/mailer.js'
 import type { CoreLogger } from '@/lib/logger.js'
+import type { UserSessionRevoker } from '../../session/services/session.js'
 import type { AccountMutations, AccountQueries } from '../repository/index.js'
 
 export class AccountService extends BaseService {
@@ -37,6 +38,7 @@ export class AccountService extends BaseService {
   private mailer: Mailer
   private queries: AccountQueries
   private mutations: AccountMutations
+  private sessionRevoker: UserSessionRevoker
 
   constructor(deps: {
     logger: CoreLogger
@@ -44,12 +46,14 @@ export class AccountService extends BaseService {
     mailer: Mailer
     queries: AccountQueries
     mutations: AccountMutations
+    session: { sessionRevoker: UserSessionRevoker }
   }) {
     super(deps.logger, 'app', 'account')
     this.tx = deps.tx
     this.mailer = deps.mailer
     this.queries = deps.queries
     this.mutations = deps.mutations
+    this.sessionRevoker = deps.session.sessionRevoker
   }
 
   @method
@@ -134,6 +138,9 @@ export class AccountService extends BaseService {
         updated_at: new Date(),
         password: hashedPassword,
       })
+      // Every password change ends every session on the account, this one
+      // included, in the same transaction.
+      await this.sessionRevoker.endAllSessions(request.id)
     })
 
     return this.getAccount(userAuth)
@@ -185,6 +192,9 @@ export class AccountService extends BaseService {
         updated_at: new Date(),
         password: hashedPassword,
       })
+      // Every password change ends every session on the account, this one
+      // included, in the same transaction.
+      await this.sessionRevoker.endAllSessions(request.id)
     })
 
     return this.getAccount(userAuth)

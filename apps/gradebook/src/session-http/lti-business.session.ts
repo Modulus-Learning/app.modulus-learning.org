@@ -55,12 +55,15 @@ describe('deep-link submission', () => {
     expect(response.headers.get(BOUNDARY_HEADER)).toBe('changed')
   })
 
-  test('no session → 401, no renewal signal', async () => {
+  test('no session → 401, marked unauthorized, not renew', async () => {
     const response = await callFormFn('deepLinkingFn', deepLinkForm(), {
       expectedPrincipal: learner,
     })
     expect(response.status).toBe(401)
-    expect(response.headers.get(BOUNDARY_HEADER)).toBeNull()
+    // Every boundary answer is marked; a missing session is `unauthorized`,
+    // never `renew`, and carries no hint when nothing names its origin.
+    expect(response.headers.get(BOUNDARY_HEADER)).toBe('unauthorized')
+    expect(response.headers.get('x-modulus-session-hint')).toBeNull()
   })
 })
 

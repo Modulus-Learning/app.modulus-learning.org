@@ -24,6 +24,7 @@ import { ErrorCodes } from '@/modules/app/lti/errors.js'
 import { LtiLaunchService, resolveVerifiedLaunchScope } from '@/modules/app/lti/services/launch.js'
 import type { Config } from '@/config.js'
 import type { TXManager } from '@/lib/db-manager.js'
+import type { IssueRequest } from '@/lib/sessions/issuer.js'
 import type { ActivityQueries } from '@/modules/app/activities/repository/index.js'
 import type {
   EnrollmentOutcome,
@@ -39,7 +40,7 @@ import type {
 } from '@/modules/app/lti/repository/index.js'
 import type { UserTokens } from '@/modules/app/session/schemas.js'
 import type { LtiSignInService } from '@/modules/app/session/services/lti-sign-in.js'
-import type { TokenIssuer } from '@/modules/app/session/services/token-issuer.js'
+import type { UserSessionIssuer } from '@/modules/app/session/services/session.js'
 
 // Scope resolution as a Canvas launch reaches it: the adapter inspects the
 // custom claims, then core resolves the term.
@@ -269,6 +270,8 @@ type LaunchRecorders = {
   enrollments: { user_id: string; activity_code: string; activity_id: string }[]
   /** Whether sign-in was told the launching user holds an instructor role. */
   signedInAsInstructor?: boolean
+  /** What the launch asked the session issuer for. */
+  issued?: IssueRequest
   /** Every recorded step, in the order it ran, so ordering can be asserted. */
   order: string[]
   /** Every key passed to `findActivityByURL`, in order. */
@@ -415,16 +418,23 @@ describe('LtiLaunchService.handleLaunch', () => {
         ltiSignInService: {
           signInLti: async (_launch: unknown, asInstructor: boolean) => {
             recorders.signedInAsInstructor = asInstructor
+            recorders.order.push('signIn')
             return {
               user: { id: userId, full_name: 'Test Learner' },
-              abilities: [],
+              session_version: 3,
+              origin: 'lti',
               remember_me: false,
+              lti: { iss: 'https://canvas.launch.test', sub: 'learner-sub' },
             }
           },
         } as unknown as LtiSignInService,
-        tokenIssuer: {
-          createTokens: async () => tokens,
-        } as unknown as TokenIssuer,
+        sessionIssuer: {
+          issue: async (request: IssueRequest) => {
+            recorders.order.push('issue')
+            recorders.issued = request
+            return { tokens }
+          },
+        } as unknown as UserSessionIssuer,
       },
     })
 
@@ -548,7 +558,7 @@ describe('LtiLaunchService.handleLaunch', () => {
     assert.deepEqual(recorders.enrollments, [
       { user_id: userId, activity_code: ACTIVITY_CODE, activity_id: activityId },
     ])
-    assert.deepEqual(recorders.order, ['enrollment'])
+    assert.deepEqual(recorders.order, ['signIn', 'issue', 'enrollment'])
     assert.equal(recorders.reconciled, undefined)
   })
 
@@ -557,7 +567,25 @@ describe('LtiLaunchService.handleLaunch', () => {
 
     await service.handleLaunch({ id_token: await signLaunch(), issuer })
 
-    assert.deepEqual(recorders.order, ['enrollment', 'transaction'])
+    assert.deepEqual(recorders.order, ['signIn', 'issue', 'enrollment', 'transaction'])
+  })
+
+  it('issues the session right after sign-in, from what sign-in observed', async () => {
+    const { service, recorders, userId } = createService()
+
+    const response = await service.handleLaunch({ id_token: await signLaunch(), issuer })
+
+    // Before enrollment and the AGS transaction, so a refused issuance makes
+    // neither write.
+    assert.deepEqual(recorders.order.slice(0, 2), ['signIn', 'issue'])
+    assert.deepEqual(recorders.issued, {
+      accountId: userId,
+      observedVersion: 3,
+      origin: 'lti',
+      rememberMe: false,
+      lti: { iss: 'https://canvas.launch.test', sub: 'learner-sub' },
+    })
+    assert.equal(response.tokens.access.token, 'access-token')
   })
 
   it('leaves the enrollment in place when the AGS transaction rejects', async () => {
@@ -573,7 +601,7 @@ describe('LtiLaunchService.handleLaunch', () => {
     assert.deepEqual(recorders.enrollments, [
       { user_id: userId, activity_code: ACTIVITY_CODE, activity_id: activityId },
     ])
-    assert.deepEqual(recorders.order, ['enrollment', 'transaction'])
+    assert.deepEqual(recorders.order, ['signIn', 'issue', 'enrollment', 'transaction'])
   })
 
   it('honours the launch when the public activity code does not resolve', async () => {

@@ -6,7 +6,9 @@ import type { ActivityLaunchViewResult } from './@types'
 /**
  * The LTI interstitial's display data (read-only; the launch already
  * enrolled the learner). Surface-only: an anonymous visitor gets `needs_user`,
- * as the Next `getActivityLaunchView` action returns it.
+ * as the Next `getActivityLaunchView` action returns it. An outage is not
+ * anonymous: the getter's `SessionUnavailableError` propagates, and the launch
+ * route shows the retry view.
  */
 export const getActivityLaunchViewFn = createServerFn({ method: 'GET' })
   .middleware([frontendSurfaceMiddleware])

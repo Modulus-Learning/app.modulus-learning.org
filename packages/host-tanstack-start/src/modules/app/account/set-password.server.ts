@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { getCoreCommands, getCoreUserRequestContext } from '@/core-adapter'
+import { signInAfterPasswordChange } from '@/lib/session/password-sign-in.server'
 import { type SetPasswordFormState, setPasswordSchema } from './@types'
 
 export async function setPassword(
@@ -45,14 +46,8 @@ export async function setPassword(
     password,
   })
 
-  if (result.ok) {
-    return {
-      errors: {},
-      message: 'Account updated.',
-      status: 'success',
-      response: result.data,
-    }
-  }
+  // Core ended every session on the account, this one included.
+  if (result.ok) return signInAfterPasswordChange('user', lng)
 
   if (result.error.code === 'ERR_VERSION_CONFLICT') {
     return {

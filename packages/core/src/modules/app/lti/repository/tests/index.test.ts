@@ -195,6 +195,7 @@ describe('activity scope constraints', () => {
       redirect_uri: 'https://activity.test/callback',
       code_challenge: 'challenge',
       expires_at: new Date(Date.now() + 60_000),
+      session_version: 1,
     })
     await h.db.insert(progress).values({
       user_id: scenario.userId,

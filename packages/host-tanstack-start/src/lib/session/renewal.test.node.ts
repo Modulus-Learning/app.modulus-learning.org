@@ -50,7 +50,12 @@ describe('renewSession', () => {
       refresh,
       writeCookie,
     } = deps({
-      state: { status: 'valid', session: { user: { id: 'u1' } }, expiresAtMs: 1 },
+      state: {
+        status: 'valid',
+        session: { user: { id: 'u1' } },
+        expiresAtMs: 1,
+        sessionVersion: 1,
+      },
     })
     expect(await renewSession(d)).toEqual({
       status: 'unchanged',
@@ -89,6 +94,49 @@ describe('renewSession', () => {
     refresh.mockResolvedValue({ ok: false, error: { code: 'ERR_UNAUTHORIZED' } })
     expect(await renewSession(d)).toEqual({ status: 'terminal' })
     expect(writeCookie).not.toHaveBeenCalled()
+  })
+
+  test('an unavailable session is transient, without refreshing', async () => {
+    const { deps: d, refresh, writeCookie } = deps({ state: { status: 'unavailable' } })
+    expect(await renewSession(d)).toEqual({ status: 'transient' })
+    expect(refresh).not.toHaveBeenCalled()
+    expect(writeCookie).not.toHaveBeenCalled()
+  })
+
+  test('an anonymous state with a hint is terminal with that hint', async () => {
+    const { deps: d, refresh } = deps({
+      state: { status: 'anonymous', hint: { origin: 'lti' } },
+    })
+    expect(await renewSession(d)).toEqual({ status: 'terminal', hint: { origin: 'lti' } })
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    ['a learner lti refusal', { origin: 'lti' }, { origin: 'lti' }],
+    ['a learner password refusal', { origin: 'password' }, { origin: 'other' }],
+    [
+      'a learner lti replay',
+      { origin: 'lti', cause: 'replay' },
+      { origin: 'lti', cause: 'replay' },
+    ],
+    ['an admin replay (no origin)', { cause: 'replay' }, { origin: 'other', cause: 'replay' }],
+  ])('%s gives the collapsed hint', async (_label, details, hint) => {
+    const { deps: d, refresh } = deps({})
+    refresh.mockResolvedValue({ ok: false, error: { code: 'ERR_UNAUTHORIZED', details } })
+    expect(await renewSession(d)).toEqual({ status: 'terminal', hint })
+  })
+
+  // Spec, Rotation steps 1–2: a refresh token that fails verification names no
+  // origin. Recovery must not read that as `other`.
+  test.each([
+    ['a learner refusal without details (unverified refresh token)', undefined],
+    ['a refusal with empty details', {}],
+    ['an admin refusal that is not a replay', {}],
+    ['details naming an unknown cause', { cause: 'something-else' }],
+  ])('%s is terminal with no hint', async (_label, details) => {
+    const { deps: d, refresh } = deps({})
+    refresh.mockResolvedValue({ ok: false, error: { code: 'ERR_UNAUTHORIZED', details } })
+    expect(await renewSession(d)).toEqual({ status: 'terminal' })
   })
 
   test.each([

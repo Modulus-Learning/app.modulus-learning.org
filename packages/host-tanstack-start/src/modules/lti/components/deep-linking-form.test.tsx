@@ -538,6 +538,40 @@ describe('DeepLinkingForm', () => {
     })
 
     test.each([
+      ['an ended session', 'Your session has ended. Please relaunch the activity from Canvas.'],
+      ['a server error', 'An error occurred.'],
+    ])(
+      'shows the message of a failure with no field error (%s), keeping input and code',
+      async (_, message) => {
+        mocks.deepLinking.mockResolvedValueOnce({ errors: {}, message, status: 'failed' })
+
+        await selectCode('no-prefix')
+        await type('https://content.test/lesson')
+        await clickSubmit()
+
+        expect(text()).toContain(message)
+        expect(urlError()).toBeNull()
+        expect(codeError()).toBeNull()
+        expect(input().value).toBe('https://content.test/lesson')
+        expect(codeSelect().value).toBe('no-prefix')
+        expect(submitButton().disabled).toBe(false)
+      }
+    )
+
+    test('a field error is not repeated by its summary message', async () => {
+      mocks.deepLinking.mockResolvedValueOnce(
+        failure({ activity_url: [MISMATCH] }, 'Invalid activity URL.')
+      )
+
+      await selectCode('no-prefix')
+      await type('https://content.test/course/typed')
+      await clickSubmit()
+
+      expect(urlError()).toBe(MISMATCH)
+      expect(text()).not.toContain('Invalid activity URL.')
+    })
+
+    test.each([
       ['the url', { activity_url: [MISMATCH] }, 'Invalid activity URL.'],
       ['the code', { activity_code_id: [INVALID_PREFIX] }, 'Invalid activity code.'],
     ] as [string, DeepLinkingFormState['errors'], string][])(
@@ -577,5 +611,70 @@ describe('DeepLinkingForm', () => {
         expect(submittedUrl(1)).toBe('https://content.test/course/fixed')
       }
     )
+  })
+
+  describe('when the activity list fails to load', () => {
+    const UNAVAILABLE = 'Modulus is temporarily unavailable'
+    const ENDED = 'Your Modulus session has expired or ended'
+    const FAILED = "This code's activities couldn't be loaded."
+    const retryButton = () =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent === 'Retry') ?? null
+    const failNextLoad = (response: unknown) =>
+      vi.mocked(fetch).mockImplementationOnce(async () => {
+        if (response instanceof Error) throw response
+        return response as Response
+      })
+
+    test('an outage offers retry and never calls an existing URL new', async () => {
+      failNextLoad({ ok: false, status: 503 })
+      await selectCode('no-prefix')
+
+      expect(text()).toContain(UNAVAILABLE)
+      expect(retryButton()).not.toBeNull()
+      await type('https://content.test/course/known')
+      expect(text()).not.toContain('This URL is new')
+
+      await act(async () => retryButton()?.click())
+      await flush()
+
+      expect(text()).not.toContain(UNAVAILABLE)
+      expect(retryButton()).toBeNull()
+      await type('https://content.test/course/known')
+      expect(text()).not.toContain('This URL is new')
+      await type('https://content.test/course/unlisted')
+      expect(text()).toContain('This URL is new')
+    })
+
+    test('an ended session asks for a relaunch, without retry', async () => {
+      failNextLoad({ ok: false, status: 401 })
+      await selectCode('no-prefix')
+
+      expect(text()).toContain(ENDED)
+      expect(text()).toContain('relaunch the activity from Canvas')
+      expect(retryButton()).toBeNull()
+      await type('https://content.test/course/unlisted')
+      expect(text()).not.toContain('This URL is new')
+    })
+
+    test.each([
+      ['a server error', { ok: false, status: 500 }],
+      ['a network error', new TypeError('Failed to fetch')],
+    ])('%s offers retry', async (_, response) => {
+      failNextLoad(response)
+      await selectCode('no-prefix')
+
+      expect(text()).toContain(FAILED)
+      expect(text()).not.toContain('Loading activities')
+      expect(retryButton()).not.toBeNull()
+    })
+
+    test('choosing another code clears the failure', async () => {
+      failNextLoad({ ok: false, status: 503 })
+      await selectCode('no-prefix')
+      expect(text()).toContain(UNAVAILABLE)
+
+      await selectCode('with-prefix')
+      expect(text()).not.toContain(UNAVAILABLE)
+    })
   })
 })

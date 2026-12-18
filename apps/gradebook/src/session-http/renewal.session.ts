@@ -83,7 +83,9 @@ describe('learner renewal', () => {
     // (Within one second of sign-in the new access token can be byte-identical:
     // same claims, same issue time, deterministic RS256.)
     learnerCookie(setCookieNamed(response, 'user_session'))
-    learnerCookie(setCookieNamed(response, 'user_refresh'))
+    // Renewal rotates the refresh cookie: later cases present the new one, as
+    // a browser would. Presenting the old one again is a replay.
+    signedIn.refresh = learnerCookie(setCookieNamed(response, 'user_refresh'))
   })
 
   test('the renewed session verifies as the learner', async () => {

@@ -335,8 +335,9 @@ it mints — is documented in
 [AUTHN-AUTHZ → The Agent Flow](./12-authn-authz.md#the-agent-flow-oauth-20--pkce).
 
 The resulting access token carries only an opaque user id, a display name, one
-`activity_id`, one opaque `scope_id`, and a `renew_after` hint — never raw LMS
-term identity or learner PII. Authenticated `AuthStatus` exposes canonical
+`activity_id`, one opaque `scope_id`, a `renew_after` hint, and the account's
+session version `sv` — never raw LMS term identity or learner PII. `sv` is an
+integer counter, not personal data. Authenticated `AuthStatus` exposes canonical
 `scope_id` and nullable display-only `scope_name`.
 
 The agent removes its recognised launch/OAuth parameters after reading them and
@@ -371,10 +372,20 @@ Three things are true of all four:
   opaque partition label, not a capability.
 - **Tokens renew transparently.** Each command first calls the agent
   `TokenRefreshService.refreshToken(auth)`. If the token is past its
-  `renew_after`, it re-checks the user is enabled and the activity exists, mints a
-  fresh token, and returns it as `new_token` in the response; the client's
-  `ApiClient` picks `new_token` up and rolls forward. The effect is a sliding
-  session built on short-lived tokens, renewed on the back of normal traffic.
+  `renew_after`, it re-checks that the user is enabled, that the user's
+  `session_version` still equals the token's `sv`, and that the activity exists,
+  then mints a fresh token and returns it as `new_token` in the response; the
+  client's `ApiClient` picks `new_token` up and rolls forward. The effect is a
+  sliding session built on short-lived tokens, renewed on the back of normal
+  traffic.
+- **Account-wide revocation reaches open tabs.** A password change, an
+  administrator's password reset, `setPassword`, disablement, or an LTI identity
+  unlink increments the account's session version. The next renewal of every
+  agent token for that user then fails with `401`, which the agent reports as
+  `session-expired`, so open activity tabs stop writing within one renewal
+  interval — about 60 seconds. The authorization code is checked the same way:
+  `claimAuthCode` refuses a code whose recorded session version no longer
+  matches the user's.
 - **Writes feed, but don't block on, grade passback.** `setProgress` writes the
   `progress` table and returns immediately. It does **not** call the LMS — the
   [LTI score-submission worker](./13-lti.md#flow-4--ags-score-passback) discovers the
@@ -389,8 +400,8 @@ See [DATA-MODEL → Learner signals](./11-data-model.md#5-learner-signals) for t
 Putting the pieces together, the Tier 2 ↔ Tier 3 rule (activities never receive
 PII) is upheld at three points:
 
-1. the **token** carries only `{ user: {id, full_name?}, activity_id, scope_id,
-   renew_after }`;
+1. the **token** carries only `{ typ: 'agent', user: {id, full_name?},
+   activity_id, scope_id, renew_after, sv }`;
 2. the **API** exposes this learner's progress/page state for only the token's
    activity and scope, because services read the tuple from the token; and
 3. the agent **validates the server** (registry) before sending anything.
@@ -452,6 +463,18 @@ Flagged in the code, relevant to authors and maintainers:
 - **Initial-load failure is treated as auth failure.** If fetching initial state
   fails after a successful auth, the agent currently downgrades to `failed`; the
   code notes this is a simplification pending a state-merge strategy.
+- **Signing out of Modulus does not stop open activity tabs.** An activity tab
+  that is already authorized keeps writing progress until it is reloaded or
+  closed, or until the account is revoked account-wide (see
+  [Server-Side Ingestion](#server-side-ingestion)). Agent tokens carry the
+  account's session version, not a session id, because every LTI launch creates
+  its own session; reaching open tabs on sign-out needs a further design.
+- **Direct visits after 48 hours need a relaunch.** A learner session created by
+  an LTI launch lasts 48 hours by default. A learner who returns to an activity
+  from a bookmark after that gets `access_denied` from the authorization endpoint
+  and has to relaunch from the LMS. During a Modulus database outage the
+  endpoint answers `temporarily_unavailable` instead, which the agent reports as
+  a failure rather than an ended session.
 - **Single central registry.** Registry validation is hardwired to
   `modulus-learning.org/api/registry`; how this evolves for self-hosted installs
   relates to the [remote connector](./25-remote-connector.md).

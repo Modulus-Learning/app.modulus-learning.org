@@ -11,6 +11,7 @@ import {
   hasModulusTables,
   readLedger,
   recordScripts,
+  withPublicSearchPath,
   withSchemaLock,
 } from './ledger.js'
 import { RELEASE_SCRIPTS } from './manifest.gen.js'
@@ -48,16 +49,18 @@ export const initSchema = async (client: Client, scripts: readonly ScriptFile[])
     if ((await readLedger(client)) != null || (await hasModulusTables(client))) {
       throw new Error('refusing to initialise: the database already has a Modulus schema')
     }
-    await client.query('BEGIN')
-    try {
-      await client.query(readBaseline())
-      await createLedger(client)
-      await recordScripts(client, records(scripts))
-      await client.query('COMMIT')
-    } catch (error) {
-      await client.query('ROLLBACK')
-      throw error
-    }
+    await withPublicSearchPath(client, async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query(readBaseline())
+        await createLedger(client)
+        await recordScripts(client, records(scripts))
+        await client.query('COMMIT')
+      } catch (error) {
+        await client.query('ROLLBACK')
+        throw error
+      }
+    })
   })
 
 /**
@@ -76,11 +79,13 @@ export const upgradeSchema = async (
     if (state.status !== 'pending') throw new Error(describeSchemaState(state))
 
     const pending = scripts.filter((script) => state.scripts.includes(script.name))
-    for (const script of pending) {
-      log(`applying ${script.name}`)
-      await client.query(script.sql)
-      await recordScripts(client, [script])
-    }
+    await withPublicSearchPath(client, async () => {
+      for (const script of pending) {
+        log(`applying ${script.name}`)
+        await client.query(script.sql)
+        await recordScripts(client, [script])
+      }
+    })
     return pending.map((script) => script.name)
   })
 

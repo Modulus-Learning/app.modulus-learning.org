@@ -4,7 +4,6 @@ import argon2 from 'argon2'
 import { v7 as uuidv7 } from 'uuid'
 
 import { BaseService, method } from '@/lib/base-service.js'
-import { toSignInResult } from '../../session/utils.js'
 import {
   ERR_REGISTRATION_EMAIL_CONFICT,
   ERR_REGISTRATION_EMAIL_NOT_VERIFIED,
@@ -14,7 +13,7 @@ import {
 import type { Config } from '@/config.js'
 import type { Mailer } from '@/lib/email/services/mailer.js'
 import type { CoreLogger } from '@/lib/logger.js'
-import type { TokenIssuer } from '../../session/services/token-issuer.js'
+import type { UserSessionIssuer } from '../../session/services/session.js'
 import type { RegistrationMutations, RegistrationQueries } from '../repository/index.js'
 import type {
   PreRegistrationRequest,
@@ -28,7 +27,7 @@ import type {
 export class RegistrationService extends BaseService {
   private config: Config
   private mailer: Mailer
-  private tokenIssuer: TokenIssuer
+  private sessionIssuer: UserSessionIssuer
   private queries: RegistrationQueries
   private mutations: RegistrationMutations
 
@@ -36,14 +35,14 @@ export class RegistrationService extends BaseService {
     logger: CoreLogger
     config: Config
     mailer: Mailer
-    session: { tokenIssuer: TokenIssuer }
+    session: { sessionIssuer: UserSessionIssuer }
     queries: RegistrationQueries
     mutations: RegistrationMutations
   }) {
     super(deps.logger, 'app', 'registration')
     this.config = deps.config
     this.mailer = deps.mailer
-    this.tokenIssuer = deps.session.tokenIssuer
+    this.sessionIssuer = deps.session.sessionIssuer
     this.queries = deps.queries
     this.mutations = deps.mutations
   }
@@ -185,8 +184,14 @@ export class RegistrationService extends BaseService {
       // TODO: ip address
     })
 
-    const abilities = await this.queries.getUserAbilities(user.id)
-
-    return this.tokenIssuer.createTokens(toSignInResult(user, abilities))
+    // The insert established the identity, so its row carries the observed
+    // version. A registration session is never persistent.
+    const { tokens } = await this.sessionIssuer.issue({
+      accountId: user.id,
+      observedVersion: user.session_version,
+      origin: 'registration',
+      rememberMe: false,
+    })
+    return tokens
   }
 }
