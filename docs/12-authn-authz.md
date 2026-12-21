@@ -237,9 +237,9 @@ A database failure is `ERR_DATABASE`, never a refusal.
 
 ### Ending Sessions
 
-`endSession` ends one session. Sign-out presents the domain's refresh cookie, or
-its access cookie when there is no refresh cookie; the signature is verified and
-the expiry ignored. The result is `{ ended: true }` when a live session ended, and
+`endSession` ends one session. Sign-out presents the domain's refresh cookie,
+then its access cookie if there is no refresh cookie or the refresh cookie ended
+nothing; the signature is verified and the expiry ignored. The result is `{ ended: true }` when a live session ended, and
 `{ ended: false }` when the token named nothing live. Both are successes.
 
 `endAllSessions` ends every session on an account. It runs inside the caller's
