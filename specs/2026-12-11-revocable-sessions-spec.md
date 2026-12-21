@@ -1035,6 +1035,30 @@ separately. They land on one feature branch and merge into `develop` together.
   it's missing, server-rendered framed pages fall through to the sign-in page,
   where the client-side backstop shows relaunch instead.
 - **Failed-sign-in throttling** remains a separate item, as in the analysis.
+- **Linking a provider doesn't ask the learner to sign in again, and the link
+  survives a password reset.** Someone holding a stolen learner session can
+  link their own Google or GitHub account and sign back in through it after
+  the victim resets the password. A narrower race sits inside this: core reads
+  the linking session (`requireLinkSession`), then writes the provider id in a
+  separate statement, so a revocation that commits between the two stops the
+  new session but leaves the provider linked. Closing the race needs the
+  provider write and the session issue in one transaction under the account
+  lock. Both are deferred to GitHub issue #19.
+- **An account link isn't tied to the session that started it.** The OAuth
+  state cookie carries only the CSRF token and Remember me, so the callback
+  decides from whatever learner session exists when the provider sends the
+  learner back. If another learner signed in meanwhile, the provider is linked
+  to them. If the access cookie expired during the provider's consent screen,
+  the state is `renewable`, not `valid`, and the link becomes a plain sign-in,
+  which can create a second account. This predates revocable sessions and is
+  tracked as GitHub issue #20.
+- **Public-page renewal ignores an outage.** On the public and forms layouts,
+  a `renewable` snapshot renders as signed out and leaves renewal to
+  `SessionRecovery` (`lib/session/session-recovery.tsx`). If that renewal hits
+  an outage, the `transient` outcome is dropped: the page stays signed out with
+  no retry. This is a gap in Contract 5 (outages are never sign-outs). The fix is
+  a transient state that shows a retry notice, tested with an expired access
+  cookie, a valid refresh cookie and the database down.
 
 ## Where to go next
 

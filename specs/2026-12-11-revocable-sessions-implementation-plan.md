@@ -1341,6 +1341,12 @@ personal-data warnings in the sign-in services that predate this work
 (`password-sign-in.ts:39-45` and the admin equivalent log `email`), and a
 login record for admin sign-in.
 
+Review of the pull request turned up three more, recorded in the spec's
+Honest Notes: re-authentication before linking a provider, and the race
+between a link and a revocation (GitHub issue #19); binding an account link to
+the session that started it (GitHub issue #20); and a retry notice when
+public-page renewal hits an outage.
+
 ## Where to go next
 
 - [Revocable Sessions](./2026-12-11-revocable-sessions-spec.md): the
