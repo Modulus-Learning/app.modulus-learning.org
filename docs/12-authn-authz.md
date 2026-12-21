@@ -72,6 +72,9 @@ by two services in `lib/jwt/services.ts` built on [`jose`](https://github.com/pa
   only if it also passes the schema, so a caller that deliberately ignores the
   expiry — ending a session, or reading a recovery hint — reads authentic
   claims. An expired token whose payload fails the schema is `bad_payload`.
+  The agent verifier on the public `tokens` entry point doesn't pass the claims
+  on: an expired agent token is `{ status: 'expired' }` with no payload, so
+  `payload` is present only when `status` is `valid`.
 
 Two things follow from this design:
 

@@ -28,7 +28,14 @@ export const accessTokenPayloadSchema = z.object({
 })
 
 export type AccessTokenPayload = z.infer<typeof accessTokenPayloadSchema>
-export type AccessTokenVerificationResult = JWTVerificationResult<AccessTokenPayload>
+/**
+ * The agent verifier's result, part of the public `tokens` entry point. Unlike
+ * the session verifiers', an expired agent token carries no payload: `payload`
+ * is present only when `status` is `valid`.
+ */
+export type AccessTokenVerificationResult =
+  | Exclude<JWTVerificationResult<AccessTokenPayload>, { status: 'expired' }>
+  | { status: 'expired'; expires_at_ms?: undefined; payload?: undefined; error?: undefined }
 
 // export const tokenWithExpirationSchema = z.object({
 //   token: z.string(),

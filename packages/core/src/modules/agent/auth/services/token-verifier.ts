@@ -8,7 +8,11 @@ export class AgentTokenVerifier {
     this.jwtVerify = deps.jwtVerify
   }
 
-  verifyAccessToken(token: string): Promise<AccessTokenVerificationResult> {
-    return this.jwtVerify.verify(token, accessTokenPayloadSchema)
+  async verifyAccessToken(token: string): Promise<AccessTokenVerificationResult> {
+    const result = await this.jwtVerify.verify(token, accessTokenPayloadSchema)
+    // The shared verifier returns an expired token's claims, for session
+    // recovery. Nothing reads an expired agent token's claims, and a caller
+    // that tests `payload` rather than `status` must not receive them.
+    return result.status === 'expired' ? { status: 'expired' } : result
   }
 }
