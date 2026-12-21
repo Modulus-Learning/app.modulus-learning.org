@@ -198,7 +198,9 @@ export const handleGithubCallback = async (request: Request): Promise<Response> 
   const searchParams = new URL(request.url).searchParams
   const code = searchParams.get('code')
   const state = searchParams.get('state')
-  const source = searchParams.get('source') ?? '/'
+  // `source` is a query parameter anyone can write: only a same-origin path
+  // is ever redirected to.
+  const source = safeCallbackPath(searchParams.get('source'), '/')
   const callbackUrl = searchParams.get('callbackUrl') ?? '/'
   const error = searchParams.get('error')
   const stateCookie = decodeOAuthStateCookie(getCookie(GITHUB_STATE_COOKIE))
@@ -276,7 +278,10 @@ export const handleGoogleCallback = async (request: Request): Promise<Response> 
     })
     return redirectTo(request, '/')
   }
-  const errorReturn = `${decodedState.source}?error=oauth_error`
+  // The state is base64 JSON anyone can write, and this runs before the CSRF
+  // check: only a same-origin path is ever redirected to.
+  const source = safeCallbackPath(decodedState.source, '/')
+  const errorReturn = `${source}?error=oauth_error`
 
   if (error != null) {
     logger.error({
@@ -310,7 +315,7 @@ export const handleGoogleCallback = async (request: Request): Promise<Response> 
     request,
     'google',
     tokens,
-    decodedState.source,
+    source,
     decodedState.callbackUrl ?? '/',
     stateCookie?.rememberMe ?? false
   )

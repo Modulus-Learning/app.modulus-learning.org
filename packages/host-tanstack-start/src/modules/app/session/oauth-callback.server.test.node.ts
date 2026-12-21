@@ -225,6 +225,51 @@ describe('OAuth callback during a session outage', () => {
   )
 })
 
+describe('OAuth callback source', () => {
+  const OFF_SITE = ['https://evil.test/login', '//evil.test/login', '/\\evil.test/login']
+  const returnedTo = (response: Response) => {
+    const url = new URL(response.headers.get('location') ?? '')
+    return { origin: url.origin, path: url.pathname + url.search }
+  }
+
+  test.each(OFF_SITE)('github: a provider error never redirects off-site (%s)', async (source) => {
+    const response = await handleGithubCallback(
+      new Request(
+        `https://gradebook.test/routes/oauth/github?error=access_denied&source=${encodeURIComponent(source)}`
+      )
+    )
+
+    expect(response.status).toBe(307)
+    expect(returnedTo(response)).toEqual({
+      origin: 'https://gradebook.test',
+      path: '/?error=oauth_error',
+    })
+  })
+
+  test.each(OFF_SITE)('google: a provider error never redirects off-site (%s)', async (source) => {
+    const state = Buffer.from(JSON.stringify({ source, csrfToken: CSRF })).toString('base64')
+    const response = await handleGoogleCallback(
+      new Request(
+        `https://gradebook.test/routes/oauth/google?error=access_denied&state=${encodeURIComponent(state)}`
+      )
+    )
+
+    expect(response.status).toBe(307)
+    expect(returnedTo(response)).toEqual({
+      origin: 'https://gradebook.test',
+      path: '/?error=oauth_error',
+    })
+  })
+
+  test('a same-origin source is kept', async () => {
+    const response = await handleGithubCallback(
+      new Request('https://gradebook.test/routes/oauth/github?error=access_denied&source=/sign-in')
+    )
+
+    expect(returnedTo(response).path).toBe('/sign-in?error=oauth_error')
+  })
+})
+
 describe('OAuth callback state check', () => {
   const encodeState = (value: unknown) =>
     encodeURIComponent(Buffer.from(JSON.stringify(value)).toString('base64'))
