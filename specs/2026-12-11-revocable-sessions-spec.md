@@ -719,10 +719,10 @@ right place.
 
 `signOutDomain` (`lib/session/password-sign-in.server.ts`) becomes:
 
-1. Call `core.{app,admin}.session.endSession` with the refresh cookie. If
-   there is no refresh cookie, or it ended nothing (it was malformed, stale,
-   or named another session), call it again with the access cookie, so the
-   session behind the access cookie never stays live. An `ERR_DATABASE` or a
+1. Call `core.{app,admin}.session.endSession` with the refresh cookie, then
+   again with the access cookie, so a malformed, stale or mismatched refresh
+   cookie never leaves the session behind the access cookie live. When both
+   name the same session the second call ends nothing. An `ERR_DATABASE` or a
    failure stops at once.
 2. Clear the cookies **whatever the result**, by the deletion rule below. This
    is the one exception to Contract 5.

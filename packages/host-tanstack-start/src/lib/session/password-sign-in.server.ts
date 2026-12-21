@@ -199,10 +199,11 @@ export const signInAfterPasswordChange = (domain: 'user' | 'admin', lng: string)
 const UNCONFIRMED_CODES = new Set(['ERR_DATABASE', 'ERR_UNHANDLED'])
 
 /**
- * Ends the session behind the refresh cookie, then, if that ended nothing,
- * the one behind the access cookie: a malformed, stale or mismatched refresh
- * cookie must not leave the access cookie's session live. An outage stops at
- * once and is unconfirmed; any other refusal moves on to the next cookie.
+ * Ends the session behind the refresh cookie, then the one behind the access
+ * cookie: a malformed, stale or mismatched refresh cookie must not leave the
+ * access cookie's session live. Both are always presented; when they name the
+ * same session the second call ends nothing. An outage stops at once and is
+ * unconfirmed; any other refusal moves on to the next cookie.
  */
 export const signOutDomain = async (domain: 'user' | 'admin'): Promise<SignOutOutcome> => {
   const [access, refresh] = cookieSettings(domain)
@@ -216,7 +217,6 @@ export const signOutDomain = async (domain: 'user' | 'admin'): Promise<SignOutOu
       const session = domain === 'user' ? core.app.session : core.admin.session
       for (const token of tokens) {
         const result = await session.endSession(getCoreRequestContext(), { token })
-        if (result.ok && result.data.ended) break
         if (!result.ok && UNCONFIRMED_CODES.has(result.error.code)) {
           confirmed = false
           break

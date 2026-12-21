@@ -99,12 +99,17 @@ describe('signOutDomain', () => {
     },
   ]
 
-  test('ends the session with the refresh cookie, clears both cookies, confirmed', async () => {
+  test('presents the refresh cookie, then the access cookie, clears both cookies, confirmed', async () => {
     mocks.cookies = { user_session: 'access', user_refresh: 'refresh' }
-    mocks.endSession.user.mockResolvedValue({ ok: true, data: { ended: true } })
+    mocks.endSession.user
+      .mockResolvedValueOnce({ ok: true, data: { ended: true } })
+      .mockResolvedValueOnce({ ok: true, data: { ended: false } })
 
     expect(await signOutDomain('user')).toEqual({ redirectTo: '/', confirmed: true })
-    expect(mocks.endSession.user).toHaveBeenCalledWith(expect.anything(), { token: 'refresh' })
+    expect(mocks.endSession.user.mock.calls.map(([, request]) => request)).toEqual([
+      { token: 'refresh' },
+      { token: 'access' },
+    ])
     expect(deletions()).toEqual(learnerDeletions)
   })
 
@@ -137,13 +142,34 @@ describe('signOutDomain', () => {
     expect(deletions()).toEqual(learnerDeletions)
   })
 
-  test('stops after the refresh cookie when it ended the session', async () => {
+  test.each([
+    ['user', { user_session: 'access-a', user_refresh: 'refresh-b' }],
+    ['admin', { admin_session: 'access-a', admin_refresh: 'refresh-b' }],
+  ] as const)(
+    'a %s refresh cookie naming another live session also ends the access cookie session',
+    async (domain, cookies) => {
+      mocks.cookies = cookies
+      mocks.endSession[domain].mockResolvedValue({ ok: true, data: { ended: true } })
+
+      expect(await signOutDomain(domain)).toEqual({ redirectTo: '/', confirmed: true })
+      expect(mocks.endSession[domain].mock.calls.map(([, request]) => request)).toEqual([
+        { token: 'refresh-b' },
+        { token: 'access-a' },
+      ])
+    }
+  )
+
+  test('an outage on the access cookie is unconfirmed', async () => {
     mocks.cookies = { user_session: 'access', user_refresh: 'refresh' }
-    mocks.endSession.user.mockResolvedValue({ ok: true, data: { ended: true } })
+    mocks.endSession.user
+      .mockResolvedValueOnce({ ok: true, data: { ended: true } })
+      .mockResolvedValueOnce({ ok: false, error: { code: 'ERR_DATABASE' } })
 
-    await signOutDomain('user')
-
-    expect(mocks.endSession.user).toHaveBeenCalledOnce()
+    expect(await signOutDomain('user')).toEqual({
+      redirectTo: '/?signed_out=unconfirmed',
+      confirmed: false,
+    })
+    expect(deletions()).toEqual(learnerDeletions)
   })
 
   test('an outage on the refresh cookie is unconfirmed, without trying the access cookie', async () => {
