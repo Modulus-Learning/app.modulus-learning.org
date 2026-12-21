@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Activity, ActivityCode } from '@/modules/app/activities/@types'
 import type { DeepLinkingFormState } from '../@types'
 
-const mocks = vi.hoisted(() => ({ deepLinking: vi.fn() }))
+const mocks = vi.hoisted(() => ({ deepLinking: vi.fn(), renewInBrowser: vi.fn() }))
 
 vi.mock('../actions/deep-linking-action', () => ({ deepLinking: mocks.deepLinking }))
+vi.mock('@/lib/session/browser-renewal', () => ({ renewInBrowser: mocks.renewInBrowser }))
 vi.mock('./deep-linking-return-form', () => ({
   DeepLinkingReturnForm: ({ jwt }: { jwt: string }) => <p data-testid="return-form">{jwt}</p>,
 }))
@@ -645,8 +646,20 @@ describe('DeepLinkingForm', () => {
       expect(text()).toContain('This URL is new')
     })
 
-    test('an ended session asks for a relaunch, without retry', async () => {
+    test('a 401 renews once and reads again, without a relaunch message', async () => {
       failNextLoad({ ok: false, status: 401 })
+      mocks.renewInBrowser.mockResolvedValueOnce({ status: 'renewed', principal: {} })
+      await selectCode('no-prefix')
+
+      expect(mocks.renewInBrowser).toHaveBeenCalledExactlyOnceWith('user')
+      expect(text()).not.toContain(ENDED)
+      await type('https://content.test/course/unlisted')
+      expect(text()).toContain('This URL is new')
+    })
+
+    test('a terminal renewal asks for a relaunch, without retry', async () => {
+      failNextLoad({ ok: false, status: 401 })
+      mocks.renewInBrowser.mockResolvedValueOnce({ status: 'terminal' })
       await selectCode('no-prefix')
 
       expect(text()).toContain(ENDED)
@@ -654,6 +667,27 @@ describe('DeepLinkingForm', () => {
       expect(retryButton()).toBeNull()
       await type('https://content.test/course/unlisted')
       expect(text()).not.toContain('This URL is new')
+    })
+
+    test('a 401 after a successful renewal is an ended session, renewed only once', async () => {
+      failNextLoad({ ok: false, status: 401 })
+      failNextLoad({ ok: false, status: 401 })
+      mocks.renewInBrowser.mockResolvedValueOnce({ status: 'renewed', principal: {} })
+      await selectCode('no-prefix')
+
+      expect(mocks.renewInBrowser).toHaveBeenCalledOnce()
+      expect(text()).toContain(ENDED)
+      expect(retryButton()).toBeNull()
+    })
+
+    test('a transient renewal is an outage, with retry', async () => {
+      failNextLoad({ ok: false, status: 401 })
+      mocks.renewInBrowser.mockResolvedValueOnce({ status: 'transient' })
+      await selectCode('no-prefix')
+
+      expect(text()).toContain(UNAVAILABLE)
+      expect(text()).not.toContain(ENDED)
+      expect(retryButton()).not.toBeNull()
     })
 
     test.each([

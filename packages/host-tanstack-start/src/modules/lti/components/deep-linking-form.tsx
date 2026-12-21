@@ -25,6 +25,7 @@ import {
 
 import { usePublicConfig } from '@/config/provider'
 import { Image } from '@/framework'
+import { renewInBrowser } from '@/lib/session/browser-renewal'
 import { validateDeepLinkActivityUrl } from '@/modules/app/activities/@types/validate-urls'
 import { withSubmittedValues } from '@/modules/app/activities/with-submitted-values'
 import logoBlack from '../../../images/logo/modulus-logo-symbol-black.svg'
@@ -50,19 +51,28 @@ type FieldErrors = { activity_url?: string; activity_code_id?: string }
 /**
  * A code's existing activities. A failed load is never an empty list: the
  * picker would then announce an existing activity as new. 503 is an outage
- * (retry), 401 an ended session (relaunch), anything else a failure (retry).
+ * (retry), anything else but 401 a failure (retry). The route answers 401 for
+ * an expired access token too, so a 401 renews once through the coordinated
+ * renewal and reads again: only a terminal renewal, or a 401 after a
+ * successful one, is an ended session (relaunch).
  */
 type ActivitiesLoad =
   | { status: 'loaded'; activities: Activity[] }
   | { status: 'unavailable' | 'ended' | 'failed' }
 
-async function fetchActivities(activityCodeId: string): Promise<ActivitiesLoad> {
+async function fetchActivities(activityCodeId: string, renewed = false): Promise<ActivitiesLoad> {
   try {
     const res = await fetch(
       `/routes/lti/deep-link/activities?id=${encodeURIComponent(activityCodeId)}`
     )
     if (res.status === 503) return { status: 'unavailable' }
-    if (res.status === 401) return { status: 'ended' }
+    if (res.status === 401) {
+      if (renewed) return { status: 'ended' }
+      const outcome = await renewInBrowser('user')
+      if (outcome.status === 'terminal') return { status: 'ended' }
+      if (outcome.status === 'transient') return { status: 'unavailable' }
+      return fetchActivities(activityCodeId, true)
+    }
     if (!res.ok) return { status: 'failed' }
     const data = await res.json()
     return { status: 'loaded', activities: data.activities ?? [] }
