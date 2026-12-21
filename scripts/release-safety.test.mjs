@@ -100,10 +100,20 @@ if (command === 'npm' && args[0] === 'view') {
 } else if (command === 'pnpm' && args[0] === 'pack') {
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'modulus-pack-'))
   try {
-    fs.mkdirSync(path.join(staging, 'package', 'dist'), { recursive: true })
-    fs.copyFileSync('package.json', path.join(staging, 'package', 'package.json'))
-    fs.writeFileSync(path.join(staging, 'package', 'dist', 'index.js'), 'export {}')
-    execFileSync('tar', ['-czf', 'package.tgz', '-C', staging, 'package'])
+    fs.mkdirSync(path.join(staging, 'package', 'dist', 'chunks'), { recursive: true })
+    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+    if (process.env.MOCK_PACK_WORKSPACE) pkg.dependencies = { ...pkg.dependencies, leak: 'workspace:*' }
+    fs.writeFileSync(path.join(staging, 'package', 'package.json'), JSON.stringify(pkg))
+    // Entries are listed in this order, so a match can come first in a long
+    // listing, as it does in a real tarball.
+    const files = ['package/package.json']
+    if (process.env.MOCK_PACK_FORBIDDEN) files.push('package/dist/index.test.js')
+    files.push('package/dist/index.js')
+    for (let i = 0; i < Number(process.env.MOCK_PACK_FILES || 0); i++)
+      files.push('package/dist/chunks/chunk-' + String(i).padStart(5, '0') + '-' + 'x'.repeat(40) + '.js')
+    for (const file of files.slice(1)) fs.writeFileSync(path.join(staging, file), 'export {}')
+    fs.writeFileSync(path.join(staging, 'files.txt'), files.join('\\n') + '\\n')
+    execFileSync('tar', ['-czf', 'package.tgz', '-C', staging, '-T', path.join(staging, 'files.txt')])
   } finally { fs.rmSync(staging, { recursive: true, force: true }) }
 } else {
   console.error('Unexpected mocked package-manager call', command, args)
@@ -238,6 +248,34 @@ test('partial publication resumes at the same version without republishing depen
   )
   for (const name of names)
     assert.equal(f.git('rev-parse', `${name}@${version}^{commit}`), f.anchor)
+})
+
+// Listings longer than a pipe buffer, with the match first: `tar | grep -q`
+// under pipefail reported these matches as misses when tar died of SIGPIPE.
+const largePackage = { MOCK_PACK_FILES: '2000' }
+
+test('a large package with its build output publishes', (t) => {
+  const f = fixture(t)
+  const result = f.publish(['--anchor', f.anchor], largePackage)
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.equal(f.calls().filter((c) => c.args[0] === 'publish').length, names.length)
+})
+
+test('a test file early in a large package stops the publish', (t) => {
+  const f = fixture(t)
+  const result = f.publish(['--anchor', f.anchor], { ...largePackage, MOCK_PACK_FORBIDDEN: '1' })
+  assert.notEqual(result.status, 0, result.stdout)
+  assert.match(result.stdout + result.stderr, /repository-only files/)
+  assert.equal(f.calls().filter((c) => c.args[0] === 'publish').length, 0)
+  assert.equal(f.git('tag', '--list', '@modulus-learning/*'), '')
+})
+
+test('an unrewritten workspace dependency stops the publish', (t) => {
+  const f = fixture(t)
+  const result = f.publish(['--anchor', f.anchor], { MOCK_PACK_WORKSPACE: '1' })
+  assert.notEqual(result.status, 0, result.stdout)
+  assert.match(result.stdout + result.stderr, /WORKSPACE LEAK/)
+  assert.equal(f.calls().filter((c) => c.args[0] === 'publish').length, 0)
 })
 
 test('dry-run permits an uncommitted tree and never publishes or tags', (t) => {

@@ -282,19 +282,25 @@ for line in "${PACK_LINES[@]}"; do
     pnpm pack >/dev/null 2>&1 || { echo "${RED}pnpm pack failed${RESET}"; exit 1; }
     tgz="$(ls -t ./*.tgz 2>/dev/null | head -1)"
     [ -n "$tgz" ] || { echo "${RED}no tarball produced${RESET}"; exit 1; }
+    # Read the tarball once. Under `pipefail`, `tar ... | grep -q` fails when
+    # grep exits on an early match and tar dies of SIGPIPE, which made a match
+    # look like no match: the dist/ guard refused a good tarball, and the two
+    # refusal guards could pass a bad one.
+    listing="$(tar -tzf "$tgz")"
+    manifest="$(tar -xzO -f "$tgz" package/package.json)"
     # Guard: no unrewritten workspace: deps may ship.
-    if tar -xzO -f "$tgz" package/package.json | grep -q '"workspace:'; then
+    if grep -q '"workspace:' <<<"$manifest"; then
       echo "${RED}WORKSPACE LEAK in $tgz — refusing to publish${RESET}"; exit 1
     fi
     # Guard: the build output must be in the tarball (e.g. not --no-build
     # without a prior build).
-    if ! tar -tzf "$tgz" | grep -q '^package/dist/'; then
+    if ! grep -q '^package/dist/' <<<"$listing"; then
       echo "${RED}no dist/ in $tgz — build the package first${RESET}"; exit 1
     fi
     # Guard: no tests, test support, fixtures or development seeds.
-    if tar -tzf "$tgz" | grep -qE "$FORBIDDEN"; then
+    if grep -qE "$FORBIDDEN" <<<"$listing"; then
       echo "${RED}repository-only files in $tgz — refusing to publish:${RESET}"
-      tar -tzf "$tgz" | grep -E "$FORBIDDEN" | head -10
+      grep -E "$FORBIDDEN" <<<"$listing" | head -10 || true
       exit 1
     fi
     if [ "$DRY_RUN" -eq 1 ]; then
