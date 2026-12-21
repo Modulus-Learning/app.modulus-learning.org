@@ -31,7 +31,7 @@ export function AdminUserMenu({
   const { navigate } = useLangNavigation(lng)
   const [adminMenuOpen, setAdminMenuOpen] = useState(false)
   const session = useAdminSession()
-  const [_formState, formAction, _isPending] = useActionState(signOut, '')
+  const [_formState, formAction, isPending] = useActionState(signOut, '')
   const { t } = useTranslations('common')
 
   const initials = initialsFromNames(session?.user.given_name, session?.user.family_name)
@@ -94,14 +94,27 @@ export function AdminUserMenu({
               aria-hidden="true"
               className="my-1 border-t border-t-gray-300 dark:border-t-gray-700 w-[90%] mx-auto"
             />
-            <DropdownMenu.Item>
-              <form action={formAction} noValidate className="flex items-center w-full">
-                <button type="button" onClick={handleSignOut} className="flex items-center w-full">
+            {/* Sign-out waits for the server, which can take a while when the
+                session store is slow or down: the item keeps the menu open and
+                says so, and can't be chosen again. */}
+            <DropdownMenu.Item closeOnClick={false} disabled={isPending}>
+              <form
+                action={formAction}
+                noValidate
+                aria-busy={isPending}
+                className="flex items-center w-full"
+              >
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  disabled={isPending}
+                  className="flex items-center w-full"
+                >
                   <span className="inline-block w-[28px]">
                     <SignOutIcon />
                   </span>
                   <span className="text-left inline-block w-full flex-1 leading-none text-black dark:text-gray-300">
-                    {t('Sign Out')}
+                    {isPending ? t('signingOut') : t('Sign Out')}
                   </span>
                 </button>
               </form>

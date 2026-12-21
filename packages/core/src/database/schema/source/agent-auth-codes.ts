@@ -1,4 +1,4 @@
-import { pgTable, timestamp, uuid, varchar } from 'drizzle-orm/pg-core'
+import { integer, pgTable, timestamp, uuid, varchar } from 'drizzle-orm/pg-core'
 
 import { DEFAULT_SCOPE_ID } from '../constants.js'
 import { scopes } from './scopes.js'
@@ -17,4 +17,7 @@ export const agentAuthCodes = pgTable('agent_auth_codes', {
   redirect_uri: varchar('redirect_uri').notNull(),
   code_challenge: varchar('code_challenge').notNull(),
   expires_at: timestamp('expires_at', { precision: 0, withTimezone: true }).notNull(),
+  // The session version of the learner session that authorized the code. The
+  // exchange refuses the code once the account's version has moved on.
+  session_version: integer('session_version').notNull(),
 })

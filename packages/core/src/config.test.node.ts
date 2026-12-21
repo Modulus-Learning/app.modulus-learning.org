@@ -59,3 +59,64 @@ describe('core config: oauth section', () => {
     )
   })
 })
+
+describe('core config: sessions section', () => {
+  const parseWith = (env: Record<string, string>) => configSchema.parse(readCoreEnv(env))
+
+  it('applies the defaults when no session variable is set', () => {
+    const config = parseWith(REQUIRED_ENV)
+    assert.deepEqual(config.sessions, {
+      userLtiMaxAgeSeconds: 172_800,
+      userMaxAgeSeconds: 2_592_000,
+      adminMaxAgeSeconds: 604_800,
+      userRefreshGraceSeconds: 30,
+      retentionSeconds: 604_800,
+    })
+  })
+
+  it('reads each session variable', () => {
+    const config = parseWith({
+      ...REQUIRED_ENV,
+      USER_LTI_SESSION_MAX_AGE_SECONDS: '3600',
+      USER_SESSION_MAX_AGE_SECONDS: '7200',
+      ADMIN_SESSION_MAX_AGE_SECONDS: '1800',
+      USER_SESSION_REFRESH_GRACE_SECONDS: '10',
+      SESSION_RETENTION_SECONDS: '86400',
+    })
+    assert.deepEqual(config.sessions, {
+      userLtiMaxAgeSeconds: 3600,
+      userMaxAgeSeconds: 7200,
+      adminMaxAgeSeconds: 1800,
+      userRefreshGraceSeconds: 10,
+      retentionSeconds: 86_400,
+    })
+  })
+
+  it('accepts a grace of 0, which makes learners strict', () => {
+    const config = parseWith({ ...REQUIRED_ENV, USER_SESSION_REFRESH_GRACE_SECONDS: '0' })
+    assert.equal(config.sessions.userRefreshGraceSeconds, 0)
+  })
+
+  it('rejects a negative or fractional grace', () => {
+    for (const value of ['-1', '1.5']) {
+      assert.throws(
+        () => parseWith({ ...REQUIRED_ENV, USER_SESSION_REFRESH_GRACE_SECONDS: value }),
+        /userRefreshGraceSeconds/,
+        value
+      )
+    }
+  })
+
+  it('rejects a lifetime or retention that is not a positive integer', () => {
+    for (const name of [
+      'USER_LTI_SESSION_MAX_AGE_SECONDS',
+      'USER_SESSION_MAX_AGE_SECONDS',
+      'ADMIN_SESSION_MAX_AGE_SECONDS',
+      'SESSION_RETENTION_SECONDS',
+    ]) {
+      for (const value of ['0', '-60', '1.5']) {
+        assert.throws(() => parseWith({ ...REQUIRED_ENV, [name]: value }), `${name}=${value}`)
+      }
+    }
+  })
+})

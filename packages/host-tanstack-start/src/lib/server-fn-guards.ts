@@ -1,3 +1,4 @@
+import { boundaryResponse } from '@/lib/session/boundary'
 import type { DeploymentMode } from '@/lib/deployment-mode'
 import type { SessionState } from '@/lib/session/state'
 
@@ -18,9 +19,13 @@ export const surfaceGate = (mode: DeploymentMode, surface: Surface): Response | 
 /**
  * 401 unless the session verifies now. A renewable session is still refused
  * here; Task 7's renewal boundary turns that refusal into a signalled renewal.
+ * An outage is the boundary's marked 503, never a 401.
  */
-export const requireSession = <TSession>(state: SessionState<TSession>): Response | null =>
-  state.status === 'valid' ? null : new Response('Unauthorized', { status: 401 })
+export const requireSession = <TSession>(state: SessionState<TSession>): Response | null => {
+  if (state.status === 'valid') return null
+  if (state.status === 'unavailable') return boundaryResponse('unavailable')
+  return new Response('Unauthorized', { status: 401 })
+}
 
 /**
  * Validator for a server function that carries a positional argument list

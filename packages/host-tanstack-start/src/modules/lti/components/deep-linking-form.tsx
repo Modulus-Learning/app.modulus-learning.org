@@ -10,6 +10,7 @@ import {
 } from 'react'
 
 import {
+  Alert,
   Autocomplete,
   AutocompleteItem,
   Button,
@@ -24,6 +25,7 @@ import {
 
 import { usePublicConfig } from '@/config/provider'
 import { Image } from '@/framework'
+import { renewInBrowser } from '@/lib/session/browser-renewal'
 import { validateDeepLinkActivityUrl } from '@/modules/app/activities/@types/validate-urls'
 import { withSubmittedValues } from '@/modules/app/activities/with-submitted-values'
 import logoBlack from '../../../images/logo/modulus-logo-symbol-black.svg'
@@ -46,13 +48,44 @@ type ActivityAutocompleteItem = Activity & { isPrefixSuggestion?: boolean }
 
 type FieldErrors = { activity_url?: string; activity_code_id?: string }
 
-async function fetchActivities(activityCodeId: string): Promise<Activity[]> {
-  const res = await fetch(
-    `/routes/lti/deep-link/activities?id=${encodeURIComponent(activityCodeId)}`
-  )
-  if (!res.ok) return []
-  const data = await res.json()
-  return data.activities ?? []
+/**
+ * A code's existing activities. A failed load is never an empty list: the
+ * picker would then announce an existing activity as new. 503 is an outage
+ * (retry), anything else but 401 a failure (retry). The route answers 401 for
+ * an expired access token too, so a 401 renews once through the coordinated
+ * renewal and reads again: only a terminal renewal, or a 401 after a
+ * successful one, is an ended session (relaunch).
+ */
+type ActivitiesLoad =
+  | { status: 'loaded'; activities: Activity[] }
+  | { status: 'unavailable' | 'ended' | 'failed' }
+
+async function fetchActivities(activityCodeId: string, renewed = false): Promise<ActivitiesLoad> {
+  try {
+    const res = await fetch(
+      `/routes/lti/deep-link/activities?id=${encodeURIComponent(activityCodeId)}`
+    )
+    if (res.status === 503) return { status: 'unavailable' }
+    if (res.status === 401) {
+      if (renewed) return { status: 'ended' }
+      const outcome = await renewInBrowser('user')
+      if (outcome.status === 'terminal') return { status: 'ended' }
+      if (outcome.status === 'transient') return { status: 'unavailable' }
+      return fetchActivities(activityCodeId, true)
+    }
+    if (!res.ok) return { status: 'failed' }
+    const data = await res.json()
+    return { status: 'loaded', activities: data.activities ?? [] }
+  } catch {
+    return { status: 'failed' }
+  }
+}
+
+const LOAD_FAILURE: Record<Exclude<ActivitiesLoad['status'], 'loaded'>, string> = {
+  unavailable: "Modulus is temporarily unavailable, so this code's activities couldn't be loaded.",
+  ended:
+    'Your Modulus session has expired or ended. Please relaunch the activity from Canvas to continue.',
+  failed: "This code's activities couldn't be loaded.",
 }
 
 export function DeepLinkingForm({
@@ -68,6 +101,8 @@ export function DeepLinkingForm({
   const [activityCode, setActivityCode] = useState('')
   const [activities, setActivities] = useState<Activity[]>([])
   const [isLoadingActivities, setIsLoadingActivities] = useState(false)
+  const [loadFailure, setLoadFailure] = useState<keyof typeof LOAD_FAILURE | null>(null)
+  const [reloadCount, setReloadCount] = useState(0)
   const [inputValue, setInputValue] = useState('')
   const [localErrors, setLocalErrors] = useState<FieldErrors>({})
   const fetchRef = useRef(0)
@@ -77,7 +112,9 @@ export function DeepLinkingForm({
     [activityCode, activityCodes]
   )
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reloadCount` re-runs the load when the instructor presses Retry.
   useEffect(() => {
+    setLoadFailure(null)
     if (!selectedActivityCode) {
       setActivities([])
       return
@@ -89,22 +126,25 @@ export function DeepLinkingForm({
 
     fetchActivities(selectedActivityCode.id).then((result) => {
       if (fetchId === fetchRef.current) {
-        setActivities(result)
+        setActivities(result.status === 'loaded' ? result.activities : [])
+        setLoadFailure(result.status === 'loaded' ? null : result.status)
         setIsLoadingActivities(false)
       }
     })
-  }, [selectedActivityCode])
+  }, [selectedActivityCode, reloadCount])
 
   // Exact canonical identity against the loaded list: `HTTPS://Content.test/a`
   // is the stored `https://content.test/a`, not a new activity. This is not a
   // search or a near-match suggestion. Only valid instructor input can be
   // registered, so a spaced or query-bearing value is never announced as new.
+  // Without a loaded list nothing can be called new.
   const isNewUrl = useMemo(() => {
+    if (loadFailure != null) return false
     const result = validateInstructorActivityUrl(inputValue)
     if (!result.ok) return false
     const key = result.url
     return !activities.some((a) => normalizeActivityUrl(a.url) === key)
-  }, [inputValue, activities])
+  }, [inputValue, activities, loadFailure])
 
   const autocompleteItems = useMemo<ActivityAutocompleteItem[]>(() => {
     const urlPrefix = selectedActivityCode?.url_prefix?.trim() ?? ''
@@ -190,6 +230,17 @@ export function DeepLinkingForm({
   const activityCodeError =
     localErrors.activity_code_id ??
     (submittedCode ? formState.errors?.activity_code_id?.[0] : undefined)
+  // A failure no field error explains -- the session ended or changed, or the
+  // server failed -- would otherwise leave the form silent, so it shows the
+  // state's own message. A field error already says what to fix; its summary
+  // message ("Invalid activity URL.") would only repeat it.
+  const formMessage =
+    formState.status === 'failed' &&
+    !isPending &&
+    formState.errors?.activity_url == null &&
+    formState.errors?.activity_code_id == null
+      ? formState.message
+      : undefined
   const activityUrlHelpText =
     selectedActivityCode?.url_prefix != null && selectedActivityCode.url_prefix.length > 0
       ? `Required URL prefix: ${selectedActivityCode.url_prefix}`
@@ -205,6 +256,11 @@ export function DeepLinkingForm({
             <Image src={logoBlack} width={70} alt="Modulus" />{' '}
             <span>Create Modulus Activity Link</span>
           </h2>
+          {formMessage != null && formMessage.length > 0 && (
+            <Alert intent="danger" className="mb-4">
+              <span>{formMessage}</span>
+            </Alert>
+          )}
           <form noValidate onSubmit={handleSubmit}>
             <input type="hidden" id="launch_id" name="launch_id" value={launchId} />
             <input type="hidden" name="activity_code_id" value={selectedActivityCode?.id ?? ''} />
@@ -245,6 +301,22 @@ export function DeepLinkingForm({
                         </div>
                       ) : (
                         <>
+                          {loadFailure != null && (
+                            <Alert intent="warning" className="mb-3">
+                              <span>{LOAD_FAILURE[loadFailure]}</span>
+                              {loadFailure !== 'ended' && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outlined"
+                                  className="ml-2"
+                                  onClick={() => setReloadCount((count) => count + 1)}
+                                >
+                                  Retry
+                                </Button>
+                              )}
+                            </Alert>
+                          )}
                           <Autocomplete<ActivityAutocompleteItem>
                             key={activityCode}
                             id="activity_url_autocomplete"

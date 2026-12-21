@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Activity, ActivityCode } from '@/modules/app/activities/@types'
 import type { DeepLinkingFormState } from '../@types'
 
-const mocks = vi.hoisted(() => ({ deepLinking: vi.fn() }))
+const mocks = vi.hoisted(() => ({ deepLinking: vi.fn(), renewInBrowser: vi.fn() }))
 
 vi.mock('../actions/deep-linking-action', () => ({ deepLinking: mocks.deepLinking }))
+vi.mock('@/lib/session/browser-renewal', () => ({ renewInBrowser: mocks.renewInBrowser }))
 vi.mock('./deep-linking-return-form', () => ({
   DeepLinkingReturnForm: ({ jwt }: { jwt: string }) => <p data-testid="return-form">{jwt}</p>,
 }))
@@ -538,6 +539,40 @@ describe('DeepLinkingForm', () => {
     })
 
     test.each([
+      ['an ended session', 'Your session has ended. Please relaunch the activity from Canvas.'],
+      ['a server error', 'An error occurred.'],
+    ])(
+      'shows the message of a failure with no field error (%s), keeping input and code',
+      async (_, message) => {
+        mocks.deepLinking.mockResolvedValueOnce({ errors: {}, message, status: 'failed' })
+
+        await selectCode('no-prefix')
+        await type('https://content.test/lesson')
+        await clickSubmit()
+
+        expect(text()).toContain(message)
+        expect(urlError()).toBeNull()
+        expect(codeError()).toBeNull()
+        expect(input().value).toBe('https://content.test/lesson')
+        expect(codeSelect().value).toBe('no-prefix')
+        expect(submitButton().disabled).toBe(false)
+      }
+    )
+
+    test('a field error is not repeated by its summary message', async () => {
+      mocks.deepLinking.mockResolvedValueOnce(
+        failure({ activity_url: [MISMATCH] }, 'Invalid activity URL.')
+      )
+
+      await selectCode('no-prefix')
+      await type('https://content.test/course/typed')
+      await clickSubmit()
+
+      expect(urlError()).toBe(MISMATCH)
+      expect(text()).not.toContain('Invalid activity URL.')
+    })
+
+    test.each([
       ['the url', { activity_url: [MISMATCH] }, 'Invalid activity URL.'],
       ['the code', { activity_code_id: [INVALID_PREFIX] }, 'Invalid activity code.'],
     ] as [string, DeepLinkingFormState['errors'], string][])(
@@ -577,5 +612,103 @@ describe('DeepLinkingForm', () => {
         expect(submittedUrl(1)).toBe('https://content.test/course/fixed')
       }
     )
+  })
+
+  describe('when the activity list fails to load', () => {
+    const UNAVAILABLE = 'Modulus is temporarily unavailable'
+    const ENDED = 'Your Modulus session has expired or ended'
+    const FAILED = "This code's activities couldn't be loaded."
+    const retryButton = () =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent === 'Retry') ?? null
+    const failNextLoad = (response: unknown) =>
+      vi.mocked(fetch).mockImplementationOnce(async () => {
+        if (response instanceof Error) throw response
+        return response as Response
+      })
+
+    test('an outage offers retry and never calls an existing URL new', async () => {
+      failNextLoad({ ok: false, status: 503 })
+      await selectCode('no-prefix')
+
+      expect(text()).toContain(UNAVAILABLE)
+      expect(retryButton()).not.toBeNull()
+      await type('https://content.test/course/known')
+      expect(text()).not.toContain('This URL is new')
+
+      await act(async () => retryButton()?.click())
+      await flush()
+
+      expect(text()).not.toContain(UNAVAILABLE)
+      expect(retryButton()).toBeNull()
+      await type('https://content.test/course/known')
+      expect(text()).not.toContain('This URL is new')
+      await type('https://content.test/course/unlisted')
+      expect(text()).toContain('This URL is new')
+    })
+
+    test('a 401 renews once and reads again, without a relaunch message', async () => {
+      failNextLoad({ ok: false, status: 401 })
+      mocks.renewInBrowser.mockResolvedValueOnce({ status: 'renewed', principal: {} })
+      await selectCode('no-prefix')
+
+      expect(mocks.renewInBrowser).toHaveBeenCalledExactlyOnceWith('user')
+      expect(text()).not.toContain(ENDED)
+      await type('https://content.test/course/unlisted')
+      expect(text()).toContain('This URL is new')
+    })
+
+    test('a terminal renewal asks for a relaunch, without retry', async () => {
+      failNextLoad({ ok: false, status: 401 })
+      mocks.renewInBrowser.mockResolvedValueOnce({ status: 'terminal' })
+      await selectCode('no-prefix')
+
+      expect(text()).toContain(ENDED)
+      expect(text()).toContain('relaunch the activity from Canvas')
+      expect(retryButton()).toBeNull()
+      await type('https://content.test/course/unlisted')
+      expect(text()).not.toContain('This URL is new')
+    })
+
+    test('a 401 after a successful renewal is an ended session, renewed only once', async () => {
+      failNextLoad({ ok: false, status: 401 })
+      failNextLoad({ ok: false, status: 401 })
+      mocks.renewInBrowser.mockResolvedValueOnce({ status: 'renewed', principal: {} })
+      await selectCode('no-prefix')
+
+      expect(mocks.renewInBrowser).toHaveBeenCalledOnce()
+      expect(text()).toContain(ENDED)
+      expect(retryButton()).toBeNull()
+    })
+
+    test('a transient renewal is an outage, with retry', async () => {
+      failNextLoad({ ok: false, status: 401 })
+      mocks.renewInBrowser.mockResolvedValueOnce({ status: 'transient' })
+      await selectCode('no-prefix')
+
+      expect(text()).toContain(UNAVAILABLE)
+      expect(text()).not.toContain(ENDED)
+      expect(retryButton()).not.toBeNull()
+    })
+
+    test.each([
+      ['a server error', { ok: false, status: 500 }],
+      ['a network error', new TypeError('Failed to fetch')],
+    ])('%s offers retry', async (_, response) => {
+      failNextLoad(response)
+      await selectCode('no-prefix')
+
+      expect(text()).toContain(FAILED)
+      expect(text()).not.toContain('Loading activities')
+      expect(retryButton()).not.toBeNull()
+    })
+
+    test('choosing another code clears the failure', async () => {
+      failNextLoad({ ok: false, status: 503 })
+      await selectCode('no-prefix')
+      expect(text()).toContain(UNAVAILABLE)
+
+      await selectCode('with-prefix')
+      expect(text()).not.toContain(UNAVAILABLE)
+    })
   })
 })

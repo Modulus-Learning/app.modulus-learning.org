@@ -24,6 +24,7 @@ const makeService = ({
   const user = {
     id: uuidv7(),
     is_enabled: userEnabled,
+    session_version: 1,
   } as UserRecord
   const activity = {
     id: uuidv7(),
@@ -52,10 +53,11 @@ describe('TokenRefreshService scope preservation', () => {
     const scopeId = uuidv7()
     const { service, user, activity, getIssued } = makeService()
 
-    const token = await service.refreshToken(new AgentAuth(user.id, activity.id, scopeId, 0))
+    const token = await service.refreshToken(new AgentAuth(user.id, activity.id, scopeId, 0, 1))
 
     assert.equal(token, 'renewed-token')
     assert.equal(getIssued()?.scope_id, scopeId)
+    assert.equal(getIssued()?.sv, 1)
   })
 
   it('does not renew before the verified renewal time', async () => {
@@ -63,7 +65,7 @@ describe('TokenRefreshService scope preservation', () => {
     const renewAfter = Math.floor(Date.now() / 1000) + 60
 
     const token = await service.refreshToken(
-      new AgentAuth(user.id, activity.id, uuidv7(), renewAfter)
+      new AgentAuth(user.id, activity.id, uuidv7(), renewAfter, 1)
     )
 
     assert.equal(token, undefined)
@@ -74,7 +76,7 @@ describe('TokenRefreshService scope preservation', () => {
     const { service, user, activity } = makeService({ userEnabled: false })
 
     await assert.rejects(
-      service.refreshToken(new AgentAuth(user.id, activity.id, uuidv7(), 0)),
+      service.refreshToken(new AgentAuth(user.id, activity.id, uuidv7(), 0, 1)),
       (error: unknown) => {
         assert.equal((error as { code?: string }).code, ErrorCodes.UNAUTHORIZED)
         return true
@@ -86,11 +88,37 @@ describe('TokenRefreshService scope preservation', () => {
     const { service, user, activity } = makeService({ activityExists: false })
 
     await assert.rejects(
-      service.refreshToken(new AgentAuth(user.id, activity.id, uuidv7(), 0)),
+      service.refreshToken(new AgentAuth(user.id, activity.id, uuidv7(), 0, 1)),
       (error: unknown) => {
         assert.equal((error as { code?: string }).code, ErrorCodes.UNAUTHORIZED)
         return true
       }
     )
+  })
+})
+
+describe('TokenRefreshService session version', () => {
+  it('refuses renewal once the account session version has moved on, issuing nothing', async () => {
+    const { service, user, activity, getIssued } = makeService()
+    user.session_version = 2
+
+    await assert.rejects(
+      service.refreshToken(new AgentAuth(user.id, activity.id, uuidv7(), 0, 1)),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, ErrorCodes.UNAUTHORIZED)
+        assert.equal((error as { message?: string }).message, 'session version changed')
+        return true
+      }
+    )
+    assert.equal(getIssued(), undefined)
+  })
+
+  it('renews at an unchanged version and carries it into the new token', async () => {
+    const { service, user, activity, getIssued } = makeService()
+    user.session_version = 3
+
+    await service.refreshToken(new AgentAuth(user.id, activity.id, uuidv7(), 0, 3))
+
+    assert.equal(getIssued()?.sv, 3)
   })
 })

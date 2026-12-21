@@ -30,7 +30,15 @@ export type JWTVerificationResult<TPayload> =
       error: unknown
     }
   | {
-      status: 'missing' | 'expired' | 'bad_payload'
+      // The signature, issuer and audience verified, and the payload parsed
+      // with the caller's schema. Only the expiry failed.
+      status: 'expired'
+      expires_at_ms?: undefined
+      payload: TPayload
+      error?: undefined
+    }
+  | {
+      status: 'missing' | 'bad_payload'
       expires_at_ms?: undefined
       payload?: undefined
       error?: undefined

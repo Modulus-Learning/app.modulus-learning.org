@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
-import { ADMIN, adminToken, callFormFn, PLATFORM, request, withDatabase } from './harness'
+import { ADMIN, adminWithPrincipal, callFormFn, PLATFORM, request, withDatabase } from './harness'
 
 // Editable LTI registration endpoints, over HTTP against the built server:
 // an endpoint changed in the database is used by the next OIDC login, with no
 // restart; and the update server function is refused without a session (the
 // gate) or without `lti-platforms:edit` (core), leaving the row unchanged.
 
-const admin = { domain: 'admin', userId: ADMIN.id }
+// With no session the gate refuses before any principal comparison.
+const noSessionPrincipal = { domain: 'admin', userId: ADMIN.id }
 
 type Row = Record<string, string>
 
@@ -95,7 +96,7 @@ describe('updateLtiPlatformFn', () => {
     const before = await readPlatform()
 
     const response = await callFormFn('updateLtiPlatformFn', envelope(), {
-      expectedPrincipal: admin,
+      expectedPrincipal: noSessionPrincipal,
     })
 
     expect(response.status).not.toBe(200)
@@ -104,12 +105,13 @@ describe('updateLtiPlatformFn', () => {
 
   test('with an admin session lacking lti-platforms:edit → a failed form state, row unchanged', async () => {
     const before = await readPlatform()
+    const admin = await adminWithPrincipal()
 
     const response = await callFormFn(
       'updateLtiPlatformFn',
       envelope(),
-      { expectedPrincipal: admin },
-      `admin_session=${await adminToken()}`
+      { expectedPrincipal: admin.principal },
+      `admin_session=${admin.token}`
     )
 
     // The form-action convention: core's ERR_FORBIDDEN is a failed form state.

@@ -7,13 +7,13 @@ import {
   ERR_NO_OTHER_SIGN_IN,
   ERR_OTHER_LINKED_ACCOUNT,
 } from '../errors.js'
-import { toSignInResult } from '../utils.js'
+import { requireLinkSession } from './link-session.js'
 import type { Config } from '@/config.js'
 import type { UserAuth } from '@/lib/auth.js'
 import type { CoreLogger } from '@/lib/logger.js'
-import type { SessionMutations, SessionQueries } from '../repository/index.js'
+import type { SessionMutations, SessionQueries, UserSessionStore } from '../repository/index.js'
 import type { GithubOAuthCredentials, GithubTokens, UserTokens } from '../schemas.js'
-import type { TokenIssuer } from './token-issuer.js'
+import type { UserSessionIssuer } from './session.js'
 
 interface GithubUserInfo {
   id: number
@@ -29,20 +29,23 @@ interface GithubUserEmail {
 
 export class GithubSignInService extends BaseService {
   private config: Config
-  private tokenIssuer: TokenIssuer
+  private sessionIssuer: UserSessionIssuer
+  private sessionStore: UserSessionStore
   private queries: SessionQueries
   private mutations: SessionMutations
 
   constructor(deps: {
     logger: CoreLogger
     config: Config
-    tokenIssuer: TokenIssuer
+    sessionIssuer: UserSessionIssuer
+    sessionStore: UserSessionStore
     queries: SessionQueries
     mutations: SessionMutations
   }) {
     super(deps.logger, 'app', 'session')
     this.config = deps.config
-    this.tokenIssuer = deps.tokenIssuer
+    this.sessionIssuer = deps.sessionIssuer
+    this.sessionStore = deps.sessionStore
     this.queries = deps.queries
     this.mutations = deps.mutations
   }
@@ -188,13 +191,21 @@ export class GithubSignInService extends BaseService {
     // TODO: Re-implement monthly-active-user updates
     // await updateMau(...)
 
-    const updatedUser = await this.mutations.updateUser(user, {
+    // An account link needs the linking session to be live still, and keeps its
+    // Remember me. A sign-in takes the form's choice.
+    const rememberMe =
+      credentials.user_id != null
+        ? (await requireLinkSession(this.sessionStore, this.logger, user, credentials.session_id))
+            .rememberMe
+        : credentials.remember_me
+
+    await this.mutations.updateUser(user, {
       // TODO: Should we update last_login_ip as well, or any other fields?  Reset failed
       // login attempts?
       last_login: new Date(),
       last_provider: 'github',
       github_id: githubUserInfo.id, // TODO: Should this come before the 'user-is-enabled' check above?
-      remember_me: credentials.remember_me,
+      remember_me: rememberMe,
     })
 
     this.logger.info(
@@ -213,9 +224,16 @@ export class GithubSignInService extends BaseService {
       ip_address: credentials.ip_address,
     })
 
-    const abilities = await this.queries.getUserAbilities(user.id)
-
-    return this.tokenIssuer.createTokens(toSignInResult(updatedUser, abilities))
+    // `user` is the row whichever resolving read produced (by provider id, by
+    // the signed-in user id, by email, or the insert), not the row
+    // updateUser returned: its version is the one the identity check saw.
+    const { tokens } = await this.sessionIssuer.issue({
+      accountId: user.id,
+      observedVersion: user.session_version,
+      origin: 'github',
+      rememberMe,
+    })
+    return tokens
   }
 
   private githubUserUrl(): string {

@@ -22,6 +22,7 @@ import type { AdminAuth } from '@/lib/auth.js'
 import type { TXManager } from '@/lib/db-manager.js'
 import type { Mailer } from '@/lib/email/services/mailer.js'
 import type { CoreLogger } from '@/lib/logger.js'
+import type { AdminSessionRevoker } from '../../session/services/session.js'
 import type { AdminAccountMutations, AdminAccountQueries } from '../repository/index.js'
 import type {
   AccountResponse,
@@ -36,6 +37,7 @@ export class AdminAccountService extends BaseService {
   private mailer: Mailer
   private queries: AdminAccountQueries
   private mutations: AdminAccountMutations
+  private sessionRevoker: AdminSessionRevoker
 
   constructor(deps: {
     logger: CoreLogger
@@ -43,12 +45,14 @@ export class AdminAccountService extends BaseService {
     mailer: Mailer
     queries: AdminAccountQueries
     mutations: AdminAccountMutations
+    session: { sessionRevoker: AdminSessionRevoker }
   }) {
     super(deps.logger, 'admin', 'account')
     this.tx = deps.tx
     this.mailer = deps.mailer
     this.queries = deps.queries
     this.mutations = deps.mutations
+    this.sessionRevoker = deps.session.sessionRevoker
   }
 
   @method
@@ -143,6 +147,9 @@ export class AdminAccountService extends BaseService {
         updated_at: new Date(),
         password: hashedPassword,
       })
+      // Every password change ends every session on the account, this one
+      // included, in the same transaction.
+      await this.sessionRevoker.endAllSessions(request.id)
     })
 
     return this.getAccount(adminAuth)

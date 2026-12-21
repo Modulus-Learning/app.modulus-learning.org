@@ -61,3 +61,33 @@ export const sessionCookieWrites = (
     ),
   },
 ]
+
+/**
+ * A cookie deletion: a `Set-Cookie` with the same name, `Path`, `SameSite`,
+ * `Secure` and `HttpOnly` as the write that set the cookie, an empty value
+ * and an expiry in the past (revocable-sessions spec: Deleting cookies).
+ * A deletion without the write's `SameSite=None; Secure` is ignored by the
+ * browser in a cross-site frame, which would leave the cookie in place.
+ */
+export interface CookieDelete {
+  name: string
+  value: ''
+  options: CookieWrite['options'] & { expires: Date; maxAge: 0 }
+}
+
+const EPOCH = new Date(0)
+
+const deletionOf = (settings: CookieSettings): CookieDelete => ({
+  name: settings.name,
+  value: '',
+  options: { ...optionsFor(settings, EPOCH), expires: EPOCH, maxAge: 0 },
+})
+
+/** The two deletions that clear a domain's session cookies (Finding 21). */
+export const sessionCookieDeletes = (
+  access: CookieSettings,
+  refresh: CookieSettings
+): [CookieDelete, CookieDelete] => [deletionOf(access), deletionOf(refresh)]
+
+/** The deletion of the flash cookie, with its configured attributes (Finding 21). */
+export const flashCookieDelete = (flash: CookieSettings): CookieDelete => deletionOf(flash)

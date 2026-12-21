@@ -144,11 +144,14 @@ export const initCore = async ({
     const stopHousekeeping = startHousekeepingWorker({
       logger: registry.logger,
       intervalMs: config.jobs.housekeepingIntervalSeconds * 1000,
+      sessionRetentionMs: config.sessions.retentionSeconds * 1000,
       mutations: {
         agentAuth: registry.agent.auth.mutations,
         lti: registry.app.lti.mutations,
         registration: registry.app.registration.mutations,
         account: registry.app.account.mutations,
+        userSessions: registry.app.session.sessionStore,
+        adminSessions: registry.admin.session.sessionStore,
       },
     })
 

@@ -20,7 +20,7 @@ interface UserMenuProps extends UserMenuIntrinsicProps {
 export function UserMenu({ className, lng, shiftMenu = true }: UserMenuProps): React.JSX.Element {
   const { navigate } = useLangNavigation(lng)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
-  const [_formState, formAction, _isPending] = useActionState(signOut, '')
+  const [_formState, formAction, isPending] = useActionState(signOut, '')
   const { t } = useTranslations('common')
   const session = useUserSession()
   const canAccessDashboard = session?.abilities.includes('access_dashboard')
@@ -104,14 +104,27 @@ export function UserMenu({ className, lng, shiftMenu = true }: UserMenuProps): R
               aria-hidden="true"
               className="my-1 border-t border-t-gray-300 dark:border-t-gray-900 w-[90%] mx-auto"
             />
-            <Dropdown.Item>
-              <form action={formAction} noValidate className="flex items-center w-full">
-                <button type="button" onClick={handleSignOut} className="flex items-center w-full">
+            {/* Sign-out waits for the server, which can take a while when the
+                session store is slow or down: the item keeps the menu open and
+                says so, and can't be chosen again. */}
+            <Dropdown.Item closeOnClick={false} disabled={isPending}>
+              <form
+                action={formAction}
+                noValidate
+                aria-busy={isPending}
+                className="flex items-center w-full"
+              >
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  disabled={isPending}
+                  className="flex items-center w-full"
+                >
                   <span className="inline-block w-[28px]">
                     <SignOutIcon />
                   </span>
                   <span className="text-left inline-block w-full flex-1 leading-none text-black dark:text-gray-300">
-                    {t('Sign Out')}
+                    {isPending ? t('signingOut') : t('Sign Out')}
                   </span>
                 </button>
               </form>

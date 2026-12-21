@@ -26,12 +26,20 @@ export class JWTSigner extends BaseService {
     return new JWTSigner(logger, config, privateKey)
   }
 
+  /**
+   * Sign `payload` with the lifetime configured for `type`. `notAfterMs`, when
+   * given, caps the expiry: `exp` is the earlier of now plus the lifetime and
+   * `notAfterMs`. Session tokens use it to never outlive their session.
+   */
   @method
   async sign(
     payload: JWTPayload,
-    type: 'access' | 'refresh' | 'agent'
+    type: 'access' | 'refresh' | 'agent',
+    opts: { notAfterMs?: number } = {}
   ): Promise<JWTWithExpiration> {
-    const expiration_in_ms = Date.now() + this.config.expires[type] * 1000
+    const lifetimeEnd = Date.now() + this.config.expires[type] * 1000
+    const expiration_in_ms =
+      opts.notAfterMs === undefined ? lifetimeEnd : Math.min(lifetimeEnd, opts.notAfterMs)
 
     const token = await new SignJWT(payload)
       .setProtectedHeader({ alg: 'RS256' })
@@ -92,7 +100,16 @@ export class JWTVerifier extends BaseService {
     } catch (error) {
       // TODO: Should any errors here be logged?
       if (error instanceof JWTExpired) {
-        return { status: 'expired' }
+        // jose checks the signature, `iss` and `aud` before `exp`, so an
+        // expired token's payload is authentic. Return it only if it parses,
+        // so a caller can read claims (a recovery hint, a session id) from a
+        // token whose expiry it is deliberately ignoring.
+        const { success, data, error: parseError } = schema.safeParse(error.payload)
+        if (!success) {
+          this.logger.warn({ err: parseError })
+          return { status: 'bad_payload' }
+        }
+        return { status: 'expired', payload: data }
       }
       return { status: 'invalid', error }
     }

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 
 import { describe, expect, test } from 'vitest'
 
-import { learnerToken, request } from './harness'
+import { accessToken, bumpSessionVersion, LEARNER, learnerToken, request } from './harness'
 
 // The agent's OAuth 2.0 + PKCE flow against the built app (Task 21): an
 // activity page sends the learner to authorize, exchanges the code for a token
@@ -89,6 +89,53 @@ describe('agent flow: authorize → token → progress', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ op: 'get-progress' }),
     })
+    expect(response.status).toBe(401)
+  })
+})
+
+// Agent tokens carry the account session version, `sv` (revocable-sessions
+// spec: Agent Tokens). Renewal runs on an activity request once `renew_after`
+// has passed, normally 60 seconds after issue; the test signs a copy of the
+// real token with `renew_after` already past, so the next request renews.
+describe('agent token renewal and the session version', () => {
+  const claimsOf = (token: string) =>
+    JSON.parse(Buffer.from(token.split('.')[1] as string, 'base64url').toString()) as Record<
+      string,
+      unknown
+    >
+
+  const dueForRenewal = async () => {
+    const { code, verifier } = await authorize()
+    const exchanged = await exchange(code, verifier)
+    expect(exchanged.status).toBe(200)
+    const { access_token } = (await exchanged.json()) as { access_token: string }
+    const { typ, user, activity_id, scope_id, sv } = claimsOf(access_token)
+    expect(typeof sv).toBe('number')
+    return accessToken({ typ, user, activity_id, scope_id, sv, renew_after: 0 })
+  }
+
+  const getProgress = (token: string) =>
+    request('/routes/agent/activity', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ op: 'get-progress' }),
+    })
+
+  test('without a version change, a due token renews with the same sv', async () => {
+    const due = await dueForRenewal()
+    const response = await getProgress(due)
+    expect(response.status).toBe(200)
+    const { new_token } = (await response.json()) as { new_token?: string }
+    expect(new_token).toBeDefined()
+    expect(claimsOf(new_token as string).sv).toBe(claimsOf(due).sv)
+  })
+
+  test('after an account-wide revocation, the next renewal is refused', async () => {
+    const due = await dueForRenewal()
+
+    await bumpSessionVersion(LEARNER.id)
+
+    const response = await getProgress(due)
     expect(response.status).toBe(401)
   })
 })

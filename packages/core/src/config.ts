@@ -33,6 +33,17 @@ export const configSchema = z.object({
       renewAfterSeconds: z.coerce.number().default(60),
     }),
   }),
+  // Revocable sessions. Lifetimes are absolute, measured from session
+  // creation. Grace applies to learners only, while `now - rotated_at` is
+  // strictly less than it, so `0` makes learners strict too.
+  sessions: z.object({
+    userLtiMaxAgeSeconds: z.coerce.number().int().positive().default(172_800),
+    userMaxAgeSeconds: z.coerce.number().int().positive().default(2_592_000),
+    adminMaxAgeSeconds: z.coerce.number().int().positive().default(604_800),
+    userRefreshGraceSeconds: z.coerce.number().int().nonnegative().default(30),
+    // How long an unusable session is kept before housekeeping prunes it.
+    retentionSeconds: z.coerce.number().int().positive().default(604_800),
+  }),
   jobs: z.object({
     // How often the housekeeping worker prunes short-lived tables (seconds).
     housekeepingIntervalSeconds: z.coerce.number().default(3600),

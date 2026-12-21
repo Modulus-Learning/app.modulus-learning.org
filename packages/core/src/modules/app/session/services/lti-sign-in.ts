@@ -80,6 +80,12 @@ export class LtiSignInService extends BaseService {
       })
     }
 
+    // The observed session version comes from the read that resolved the
+    // account, before linkLtiIdentity or updateUser replace `user`: an unlink
+    // committing in between would show up in the rows they return, and
+    // issuance must refuse such a launch, not pass it.
+    const observedVersion = user.session_version
+
     if (!isNewUser) {
       if (!user.is_enabled) {
         this.logger.warn(
@@ -155,9 +161,11 @@ export class LtiSignInService extends BaseService {
       ip_address: credentials.ip_address,
     })
 
-    const abilities = await this.queries.getUserAbilities(user.id)
-
-    return toSignInResult(user, abilities)
+    return toSignInResult(user, {
+      sessionVersion: observedVersion,
+      rememberMe: false,
+      lti: { iss: credentials.iss, sub: credentials.sub },
+    })
   }
 
   private refuseIdentityConflict(user_id: string, iss: string): never {

@@ -10,6 +10,7 @@ import type { AdminAuth } from '@/lib/auth.js'
 import type { TXManager } from '@/lib/db-manager.js'
 import type { Mailer } from '@/lib/email/services/mailer.js'
 import type { CoreLogger } from '@/lib/logger.js'
+import type { AdminSessionRevoker } from '../../session/services/session.js'
 import type { AdminUserInsert, AdminUserMutations, AdminUserQueries } from '../repository/index.js'
 import type {
   AddAdminUserResponse,
@@ -28,6 +29,7 @@ export class AdminUserService extends BaseService {
   private mailer: Mailer
   private queries: AdminUserQueries
   private mutations: AdminUserMutations
+  private sessionRevoker: AdminSessionRevoker
 
   constructor(deps: {
     logger: CoreLogger
@@ -35,12 +37,14 @@ export class AdminUserService extends BaseService {
     mailer: Mailer
     queries: AdminUserQueries
     mutations: AdminUserMutations
+    session: { sessionRevoker: AdminSessionRevoker }
   }) {
     super(deps.logger, 'admin', 'admin-users')
     this.tx = deps.tx
     this.mailer = deps.mailer
     this.queries = deps.queries
     this.mutations = deps.mutations
+    this.sessionRevoker = deps.session.sessionRevoker
   }
 
   @method
@@ -184,6 +188,13 @@ export class AdminUserService extends BaseService {
             message: 'Email address in use',
           }).log(this.logger)
         }
+      }
+
+      // A new password, or disabling an enabled account, ends every session
+      // (Decision 8). This runs before the update writes is_enabled = false:
+      // liveness is judged on the account row as it stands at the call.
+      if (updatedFields.password != null || (currentAdminUser.is_enabled && !request.is_enabled)) {
+        await this.sessionRevoker.endAllSessions(request.id)
       }
 
       await this.mutations.updateAdminUser(request.id, updatedFields)

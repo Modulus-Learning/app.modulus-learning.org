@@ -1,6 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 
 import { appSessionMiddleware, frontendSurfaceMiddleware } from '@/lib/server-fn'
+import { rememberMeFromForm } from './oauth-state'
 import type { GoogleFormState } from './@types/index'
 
 /** The Google sign-in and account-link actions. */
@@ -10,7 +11,8 @@ const googleAuthorizeUrlFn = createServerFn({ method: 'POST' })
   .handler(async ({ data }) =>
     (await import('./oauth-start.server')).googleAuthorizeUrl(
       data.get('source') as string,
-      data.get('callbackUrl') as string
+      data.get('callbackUrl') as string,
+      rememberMeFromForm(data.get('remember_me'))
     )
   )
 

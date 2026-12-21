@@ -3,21 +3,25 @@ import { createServerFn } from '@tanstack/react-start'
 import type { AdminSession } from '@modulus-learning/core'
 
 import { adminSurfaceMiddleware } from '@/lib/server-fn'
+import type { SessionSnapshot } from '@/lib/session/route-guard'
 
-export interface AdminSessionSnapshot {
-  session: AdminSession | null
-  /** The access token has expired but a refresh cookie is present. */
-  renewable: boolean
-}
+/**
+ * The admin session snapshot for layout guards and loaders: never rotates.
+ * `unavailable` means the session couldn't be checked; consumers show the
+ * retry view rather than reading `session: null` as signed out.
+ */
+export type AdminSessionSnapshot = SessionSnapshot<AdminSession>
 
-/** The admin session for layout guards and loaders: verification-only, never rotates. */
 export const getAdminSessionFn = createServerFn({ method: 'GET' })
   .middleware([adminSurfaceMiddleware])
   .handler(async (): Promise<AdminSessionSnapshot> => {
-    const { getAdminSessionState } = await import('@/lib/session/context')
-    const state = await getAdminSessionState()
-    return {
-      session: state.status === 'valid' ? state.session : null,
-      renewable: state.status === 'renewable',
-    }
+    const [{ getAdminSessionState }, { sessionSnapshot }, { getRequestHeader }] = await Promise.all(
+      [
+        import('@/lib/session/context'),
+        import('@/lib/session/route-guard'),
+        import('@tanstack/react-start/server'),
+      ]
+    )
+    const framed = getRequestHeader('sec-fetch-dest') === 'iframe'
+    return sessionSnapshot(await getAdminSessionState(), framed)
   })

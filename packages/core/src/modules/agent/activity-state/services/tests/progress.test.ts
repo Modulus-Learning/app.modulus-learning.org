@@ -48,7 +48,7 @@ const seedRule = async (origin = 'https://content.test'): Promise<void> => {
 
 // renew_after is irrelevant to setProgress; 0 keeps the fixtures terse.
 const authFor = (userId: string, activityId: string, scopeId: string = DEFAULT_SCOPE_ID) =>
-  new AgentAuth(userId, activityId, scopeId, 0)
+  new AgentAuth(userId, activityId, scopeId, 0, 1)
 
 const approx = (actual: number | undefined, expected: number, eps = 1e-4): void => {
   assert.ok(actual != null && Math.abs(actual - expected) <= eps, `${actual} ≈ ${expected}`)

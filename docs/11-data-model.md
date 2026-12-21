@@ -1,7 +1,7 @@
 ---
 title: "Data Model"
 path: "data-model"
-summary: "The Modulus Postgres schema: identity and RBAC, the activity and unscoped cohort graph, canonical activity URL identity and the per-code URL prefix, the sitewide activity URL allowlist, academic scopes, scope-partitioned learner signals, LTI passback, agent OAuth storage, and the conventions shared across them."
+summary: "The Modulus Postgres schema: identity and RBAC, revocable learner and admin sessions with their session versions, the activity and unscoped cohort graph, canonical activity URL identity and the per-code URL prefix, the sitewide activity URL allowlist, academic scopes, scope-partitioned learner signals, LTI passback, agent OAuth storage, and the conventions shared across them."
 ---
 
 # Data Model
@@ -41,7 +41,7 @@ A few patterns recur across nearly every table:
 
 ## Entity Groups
 
-The tables fall into eight groups.
+The tables fall into nine groups.
 
 ### 1. Identity & access — learners
 
@@ -49,7 +49,12 @@ The learner-facing actor (`app` domain). `users` is the spine; a user may
 authenticate through any of several providers, which is why the table carries
 `password`, `github_id`, `google_id`, and the LTI pair `lti_iss` / `lti_sub`
 side by side, plus lifecycle flags (`is_enabled`, `is_email_verified`,
-`agreed_to_terms`, `failed_login_attempts`, `last_login*`).
+`agreed_to_terms`, `failed_login_attempts`, `last_login*`). Its
+`session_version` (`integer`, default `1`) is the account's **session version**:
+every account-wide revocation increments it, and a session or agent token whose
+version differs is no longer usable (see [Sessions](#9-sessions)). The
+`remember_me` column no longer controls sessions: whether a session's refresh
+cookie persists is recorded on the session, from the sign-in that created it.
 
 Authorization is role-based:
 
@@ -85,7 +90,8 @@ expression of the actor separation in
 `admin_users` (with an `is_super_admin` flag), `admin_roles`,
 `admin_permissions`, and the `admin_role_admin_user` assignment table mirror the
 learner tables but are entirely distinct — an admin is not a `users` row, and the
-two ability namespaces never mix.
+two ability namespaces never mix. `admin_users.session_version` works as
+`users.session_version` does.
 
 ### 3. Activities & grouping
 
@@ -371,8 +377,13 @@ Storage for the browser agent's authorization (see [AGENT](./15-agent.md)):
   Authorization Code flow. The `code_challenge` column is the **PKCE** challenge,
   bound to a `client_id`, `redirect_uri`, `user_id`, and `scope_id`. The scope is
   fixed before redirect and cannot be substituted at token exchange.
-- **`agent_refresh_tokens`** — issued refresh tokens (`id`, `user_id`,
-  `expires_at`, `used_at`); `used_at` supports rotation/replay detection.
+  `session_version` (`integer not null`) records the session version of the
+  learner session that authorized the code; the exchange refuses a code whose
+  version no longer matches the user's, and the issued token carries it as `sv`.
+
+There is no agent refresh-token table: the agent renews its single access token
+in-band, and the former `agent_refresh_tokens` table, which nothing used, has
+been dropped.
 
 Note the boundary this enforces, consistent with the
 [data-isolation rule](./09-architecture.md#system-context-three-tiers): the agent's
@@ -406,6 +417,44 @@ from participation are all deferred to the long-term reporting and analytics
 model.
 :::
 
+### 9. Sessions
+
+Every learner or admin sign-in creates one row in **`user_sessions`** or
+**`admin_sessions`**, and the session's tokens name it by id (`sid`). The two
+tables have the same shape; they are named so as not to be confused with
+`user_logins`, the sign-in audit. How sessions are issued, rotated, verified,
+and ended is described in
+[AUTHN-AUTHZ → Sessions & Token Refresh](./12-authn-authz.md#sessions--token-refresh).
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `id` | `uuid` primary key | The session id, `sid`. A UUIDv7. |
+| `user_id` / `admin_user_id` | `uuid not null`, `ON DELETE cascade` | The account. Deleting the account deletes its sessions. |
+| `origin` | `session_origin` | How the session started: `lti`, `password`, `google`, `github`, or `registration`. Admin sessions are always `password`. |
+| `remember_me` | `boolean not null` | Whether the refresh cookie outlives the browser session. |
+| `session_version` | `integer not null` | The account's session version when the session was created. |
+| `generation` | `integer not null`, default `1` | The current refresh generation. Each rotation increments it. |
+| `rotated_at` | `timestamptz` | When the generation last advanced. Null until the first rotation. |
+| `grace_used` | `boolean not null`, default `false` | Whether the current generation has used its one grace issuance. |
+| `created_at` | `timestamptz not null` | Creation time. |
+| `expires_at` | `timestamptz not null` | The absolute deadline: creation plus the lifetime for the domain and origin. |
+| `refresh_expires_at` | `timestamptz not null` | Expiry of the most recently issued refresh token. Used for cleanup. |
+| `ended_at` | `timestamptz` | When the session ended. Null while it has not. |
+| `end_reason` | `session_end_reason` | Why it ended: `sign_out`, `replay`, `account_revoked`, `replaced`, or `expired`. |
+
+A session is **live** while `ended_at` is null, `expires_at` has not passed, its
+`session_version` equals the account's, and the account exists and is enabled.
+The version comparison makes an account-wide revocation take effect even before
+the revoked rows are marked ended.
+
+Each table has a partial index on the account id `WHERE ended_at IS NULL`, used
+to end every live session on an account, and indexes on `ended_at` and
+`expires_at` for cleanup. The housekeeping worker deletes a session once it has
+ended or passed the earlier of `expires_at` and `refresh_expires_at`, and has
+stayed that way for longer than `SESSION_RETENTION_SECONDS` (7 days by default).
+Every LTI launch creates a learner session, so `user_sessions` grows with the
+launch rate.
+
 ## The Data-Isolation Boundary, in Schema Terms
 
 The Tier 2 ↔ Tier 3 rule — activities never receive learner PII — maps onto the
@@ -431,7 +480,7 @@ installations. Both live in `packages/core`, and Modulus supports PostgreSQL onl
 
 - **The Drizzle schema is the development source of truth.** It lives in
   `packages/core/src/database/schema/`. `pnpm drizzle:generate` turns a change
-  into a journal migration under `database/migrations/` (`0000_…`–`0016_…` plus
+  into a journal migration under `database/migrations/` (`0000_…`–`0017_…` plus
   the `meta/` journal), and `pnpm drizzle:migrate` applies the journal. Local
   and test databases — including the integration harness — are built this way.
 - **Installations use reviewed SQL.** Every schema change also gets a dated
@@ -504,5 +553,5 @@ in a future revision:
   `admin_*` mirror) become the three actor contexts and ability checks.
 - [LTI](./13-lti.md) — how the `lti_*` tables drive launch, deep linking, and AGS
   passback.
-- [AGENT](./15-agent.md) — how `agent_auth_codes` / `agent_refresh_tokens` and the
-  learner-signal tables are written from instrumented content.
+- [AGENT](./15-agent.md) — how `agent_auth_codes` and the learner-signal tables
+  are written from instrumented content.

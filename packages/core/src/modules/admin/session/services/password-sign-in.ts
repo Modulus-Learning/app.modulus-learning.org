@@ -2,27 +2,26 @@ import argon2 from 'argon2'
 
 import { BaseService, method } from '@/lib/base-service.js'
 import { ERR_UNAUTHORIZED } from '@/lib/errors.js'
-import { toSignInResult } from '../utils.js'
 import type { CoreLogger } from '@/lib/logger.js'
 import type { AdminSessionMutations, AdminSessionQueries } from '../repository/index.js'
 import type { AdminTokens, PasswordCredentials } from '../schemas.js'
-import type { AdminTokenIssuer } from './token-issuer.js'
+import type { AdminSessionIssuer } from './session.js'
 
 export class AdminPasswordSignInService extends BaseService {
   private queries: AdminSessionQueries
   private mutations: AdminSessionMutations
-  private tokenIssuer: AdminTokenIssuer
+  private sessionIssuer: AdminSessionIssuer
 
   constructor(deps: {
     logger: CoreLogger
     queries: AdminSessionQueries
     mutations: AdminSessionMutations
-    tokenIssuer: AdminTokenIssuer
+    sessionIssuer: AdminSessionIssuer
   }) {
     super(deps.logger, 'admin', 'session')
     this.queries = deps.queries
     this.mutations = deps.mutations
-    this.tokenIssuer = deps.tokenIssuer
+    this.sessionIssuer = deps.sessionIssuer
   }
 
   @method
@@ -124,7 +123,7 @@ export class AdminPasswordSignInService extends BaseService {
       })
     }
 
-    const updatedAdminUser = await this.mutations.updateAdminUser(adminUser.id, {
+    await this.mutations.updateAdminUser(adminUser.id, {
       // TODO: Should we update last_login_ip as well, or any other fields?  Reset failed
       // login attempts?
       last_login: new Date(),
@@ -139,8 +138,17 @@ export class AdminPasswordSignInService extends BaseService {
       'admin user logged in successfully with password'
     )
 
-    const adminAbilities = await this.queries.getAdminUserAbilities(adminUser.id)
-
-    return this.tokenIssuer.createTokens(toSignInResult(updatedAdminUser, adminAbilities))
+    // Revalidated under the account lock. A presented admin refresh cookie
+    // names the session this sign-in replaces, which is ended as `replaced`
+    // in the same transaction.
+    const { tokens } = await this.sessionIssuer.issue({
+      accountId: adminUser.id,
+      observedVersion: adminUser.session_version,
+      origin: 'password',
+      rememberMe: credentials.remember_me,
+      verifiedPasswordHash: adminUser.password,
+      presentedRefreshToken: credentials.presentedRefreshToken,
+    })
+    return tokens
   }
 }

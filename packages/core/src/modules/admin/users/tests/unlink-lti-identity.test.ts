@@ -17,15 +17,17 @@ import { SessionMutations, SessionQueries } from '@/modules/app/session/reposito
 import { LtiSignInService } from '@/modules/app/session/services/lti-sign-in.js'
 import { seedScenario } from '@/test-support/fixtures.js'
 import { setupTestHarness, type TestHarness } from '@/test-support/pg.js'
+import { createSessionKit, type SessionKit } from '@/test-support/sessions.js'
 import { UserMutations, type UserQueries } from '../repository/index.js'
 import { UserService } from '../services/users.js'
-import type { TXManager } from '@/lib/db-manager.js'
 import type { Mailer } from '@/lib/email/services/mailer.js'
 
 let h: TestHarness
+let kit: SessionKit
 
 beforeAll(async () => {
   h = await setupTestHarness()
+  kit = await createSessionKit(h)
 })
 
 afterAll(async () => {
@@ -46,10 +48,11 @@ const userService = () => {
   const logger = silent()
   return new UserService({
     logger,
-    tx: {} as TXManager,
+    tx: h.tx,
     mailer: {} as Mailer,
     queries: {} as UserQueries,
     mutations: new UserMutations({ logger, utils: h.utils, db: h.dbManager }),
+    app: { session: { sessionRevoker: kit.user.revoker } },
   })
 }
 

@@ -108,7 +108,10 @@ export function LtiIdentityPanel({ userId, vid, lti, canUnlink }: LtiIdentityPan
               The next launch whose email matches this account links its identity to it, whichever
               launch arrives first. That may be the previous identity.
             </li>
-            <li>It does not sign anyone out: existing sessions keep working.</li>
+            <li>
+              It signs the user out everywhere: every session on the account ends at once, and open
+              activity tabs stop saving progress within about a minute.
+            </li>
             <li>
               It does not block the previous identity. To keep someone out, disable the account
               instead.

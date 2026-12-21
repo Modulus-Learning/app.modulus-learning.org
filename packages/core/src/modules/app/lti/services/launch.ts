@@ -26,8 +26,9 @@ import type { TXManager } from '@/lib/db-manager.js'
 import type { CoreLogger } from '@/lib/logger.js'
 import type { ActivityQueries } from '@/modules/app/activities/repository/index.js'
 import type { EnrollmentService } from '@/modules/app/activities/services/enrollment.js'
+import type { SignInResult, UserTokens } from '@/modules/app/session/schemas.js'
 import type { LtiSignInService } from '@/modules/app/session/services/lti-sign-in.js'
-import type { TokenIssuer } from '@/modules/app/session/services/token-issuer.js'
+import type { UserSessionIssuer } from '@/modules/app/session/services/session.js'
 import type { LtiMutations, LtiQueries, PlatformRecord } from '../repository/index.js'
 import type { LaunchRequest, LaunchResponse } from '../schemas.js'
 
@@ -89,7 +90,7 @@ export class LtiLaunchService extends BaseService {
   private activityQueries: ActivityQueries
   private enrollmentService: EnrollmentService
   private ltiSignInService: LtiSignInService
-  private tokens: TokenIssuer
+  private sessionIssuer: UserSessionIssuer
   private lms: LmsAdapter
 
   constructor(deps: {
@@ -99,7 +100,7 @@ export class LtiLaunchService extends BaseService {
     queries: LtiQueries
     mutations: LtiMutations
     activities: { queries: ActivityQueries; enrollmentService: EnrollmentService }
-    session: { ltiSignInService: LtiSignInService; tokenIssuer: TokenIssuer }
+    session: { ltiSignInService: LtiSignInService; sessionIssuer: UserSessionIssuer }
     lmsAdapter: LmsAdapter
   }) {
     super(deps.logger, 'app', 'lti')
@@ -110,7 +111,7 @@ export class LtiLaunchService extends BaseService {
     this.activityQueries = deps.activities.queries
     this.enrollmentService = deps.activities.enrollmentService
     this.ltiSignInService = deps.session.ltiSignInService
-    this.tokens = deps.session.tokenIssuer
+    this.sessionIssuer = deps.session.sessionIssuer
     this.lms = deps.lmsAdapter
   }
 
@@ -203,8 +204,11 @@ export class LtiLaunchService extends BaseService {
       { logger: this.logger }
     )
 
-    // Sign the user in.
+    // Sign the user in, and issue the session before any launch-specific
+    // write: a launch refused under the account lock (one that raced an
+    // unlink, say) then leaves no enrollment or line item behind.
     const signIn = await this.ltiSignInService.signInLti(launch, interpretation.isInstructor)
+    const tokens = await this.issue(signIn)
 
     // Enroll the launching user in the activity code.  This is the earliest
     // point with a trusted learner id, and it deliberately runs before the
@@ -260,8 +264,6 @@ export class LtiLaunchService extends BaseService {
       })
     }
 
-    const tokens = await this.tokens.createTokens(signIn)
-
     // The resolved row is the authority for both activity fields.  The redirect
     // is built from `activity.url`, not from the claim: the two need not be
     // spelled alike, since `findActivityByURL` matched the claim's canonical
@@ -293,6 +295,9 @@ export class LtiLaunchService extends BaseService {
       launch,
       this.lms.interpretLaunch(launch).isInstructor
     )
+    // Issued before the pending deep link is written, as in the activity
+    // launch.
+    const tokens = await this.issue(signIn)
 
     // Persist only the fields the deep-link response is built from (see
     // LtiDeepLinkingService.handleDeepLink), not the whole id_token.
@@ -311,8 +316,6 @@ export class LtiLaunchService extends BaseService {
       expires_at: new Date(Date.now() + 1000 * 60 * 60 * 1),
     })
 
-    const tokens = await this.tokens.createTokens(signIn)
-
     return {
       type: 'deep-link',
       launch_id: launch_id,
@@ -325,12 +328,24 @@ export class LtiLaunchService extends BaseService {
       launch,
       this.lms.interpretLaunch(launch).isInstructor
     )
-    const tokens = await this.tokens.createTokens(signIn)
+    const tokens = await this.issue(signIn)
 
     return {
       type: 'view-dashboard',
       tokens,
     }
+  }
+
+  /** Issue the launch's session from what `signInLti` observed. */
+  private async issue(signIn: SignInResult): Promise<UserTokens> {
+    const { tokens } = await this.sessionIssuer.issue({
+      accountId: signIn.user.id,
+      observedVersion: signIn.session_version,
+      origin: signIn.origin,
+      rememberMe: signIn.remember_me,
+      lti: signIn.lti,
+    })
+    return tokens
   }
 
   /**

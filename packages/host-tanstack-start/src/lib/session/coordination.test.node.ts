@@ -126,7 +126,7 @@ describe('expected principal and change notices', () => {
     vi.stubGlobal('BroadcastChannel', undefined)
     expect(() => {
       startSessionNotifications('user')
-      notifySessionAction('user')
+      notifySessionAction('user', null)
     }).not.toThrow()
   })
 
@@ -139,24 +139,105 @@ describe('expected principal and change notices', () => {
         }
       }
     )
-    expect(() => notifySessionAction('user')).not.toThrow()
+    expect(() => notifySessionAction('user', null)).not.toThrow()
   })
+})
 
-  test('a notice from another tab flags the domain as changed', () => {
-    const channels: Array<{ onmessage: (() => void) | null }> = []
+// Finding 15: a notice carries the sender's new principal (or `null` after
+// sign-out), and a receiver flags only a different one.
+describe('cross-tab notices', () => {
+  type FakeChannel = {
+    name: string
+    onmessage: ((event: { data: unknown }) => void) | null
+    posted: unknown[]
+  }
+  const channels: FakeChannel[] = []
+  const stubChannels = () => {
+    channels.length = 0
     vi.stubGlobal(
       'BroadcastChannel',
       class {
-        onmessage: (() => void) | null = null
-        constructor() {
-          channels.push(this)
+        onmessage: FakeChannel['onmessage'] = null
+        posted: unknown[] = []
+        constructor(readonly name: string) {
+          channels.push(this as unknown as FakeChannel)
         }
-        postMessage() {}
+        postMessage(data: unknown) {
+          this.posted.push(data)
+        }
         close() {}
       }
     )
-    startSessionNotifications('user')
-    channels[0].onmessage?.()
+  }
+  const receive = (domain: 'user' | 'admin', data: unknown) => {
+    startSessionNotifications(domain)
+    const channel = channels.find((c) => c.name === `modulus.session.${domain}`)
+    channel?.onmessage?.({ data })
+  }
+
+  const LEARNER = { domain: 'user', userId: 'u1' } as const
+  const ADMIN = { domain: 'admin', userId: 'a1', sessionId: 's1' } as const
+
+  test('the sender posts its new principal, or null after sign-out', () => {
+    stubChannels()
+    notifySessionAction('admin', ADMIN)
+    notifySessionAction('admin', null)
+    expect(channels[0]?.posted).toEqual([
+      { type: 'session-changed', principal: ADMIN },
+      { type: 'session-changed', principal: null },
+    ])
+  })
+
+  test('sign-out always flags', () => {
+    stubChannels()
+    setExpectedPrincipal('user', LEARNER)
+    receive('user', { type: 'session-changed', principal: null })
+    expect(sessionIsChanged('user')).toBe(true)
+  })
+
+  test('the same learner signing in elsewhere is continuity, not a change', () => {
+    stubChannels()
+    setExpectedPrincipal('user', LEARNER)
+    receive('user', { type: 'session-changed', principal: { domain: 'user', userId: 'u1' } })
+    expect(sessionIsChanged('user')).toBe(false)
+  })
+
+  test('a different learner flags', () => {
+    stubChannels()
+    setExpectedPrincipal('user', LEARNER)
+    receive('user', { type: 'session-changed', principal: { domain: 'user', userId: 'u2' } })
+    expect(sessionIsChanged('user')).toBe(true)
+  })
+
+  test('a second admin session, even as the same admin, flags', () => {
+    stubChannels()
+    setExpectedPrincipal('admin', ADMIN)
+    receive('admin', { type: 'session-changed', principal: { ...ADMIN, sessionId: 's2' } })
+    expect(sessionIsChanged('admin')).toBe(true)
+  })
+
+  test('the same admin session does not flag', () => {
+    stubChannels()
+    setExpectedPrincipal('admin', ADMIN)
+    receive('admin', { type: 'session-changed', principal: { ...ADMIN } })
+    expect(sessionIsChanged('admin')).toBe(false)
+  })
+
+  test.each([
+    ['an admin principal without sessionId', { principal: { domain: 'admin', userId: 'a1' } }],
+    ['a notice without a principal', { type: 'session-changed' }],
+    ['a non-object notice', 'session-changed'],
+  ])('%s flags: a missing id matches nothing', (_label, data) => {
+    stubChannels()
+    setExpectedPrincipal('admin', ADMIN)
+    receive('admin', data)
+    expect(sessionIsChanged('admin')).toBe(true)
+  })
+
+  test('a signed-out page hears any sign-in as a change', () => {
+    stubChannels()
+    setExpectedPrincipal('user', null)
+    receive('user', { type: 'session-changed', principal: LEARNER })
     expect(sessionIsChanged('user')).toBe(true)
   })
 })

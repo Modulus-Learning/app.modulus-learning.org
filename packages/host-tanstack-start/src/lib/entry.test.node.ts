@@ -32,6 +32,16 @@ describe('server entry: deployment-mode gate and redirects', () => {
     expect(router).not.toHaveBeenCalled()
   })
 
+  // Finding 24: an admin sign-out lands on `/`, so an admin-only instance
+  // keeps the query, and the admin sign-in page shows the unconfirmed notice.
+  test('admin instance: the apex keeps its query, so signed_out reaches sign-in', async () => {
+    const { handle, router } = setup('admin')
+    const response = await handle(get('/?signed_out=unconfirmed'))
+    expect(response.status).toBe(307)
+    expect(response.headers.get('location')).toBe('/admin/sign-in?signed_out=unconfirmed')
+    expect(router).not.toHaveBeenCalled()
+  })
+
   test('admin instance: frontend paths → 404 without reading the body', async () => {
     const { handle, router } = setup('admin')
     const request = new Request(`${BASE}/routes/lti/launch`, {

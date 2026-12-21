@@ -16,6 +16,7 @@ import { sqlStateOf, UserMutations, type UserQueries } from './repository/index.
 import { ltiSubjectHash, UserService } from './services/users.js'
 import type { TXManager } from '@/lib/db-manager.js'
 import type { Mailer } from '@/lib/email/services/mailer.js'
+import type { UserSessionRevoker } from '@/modules/app/session/services/session.js'
 
 // A distinctive synthetic subject: if it appears anywhere in a log line or a
 // public error, the privacy guarantee of the unlink path has failed.
@@ -57,13 +58,50 @@ const fakeMutations = (row: Row | undefined) => {
   return { mutations, calls }
 }
 
-const makeService = (mutations: UserMutations, logger = capturingLogger().logger) =>
+/**
+ * A transaction manager and revoker that record what ran, in order. The
+ * recorded `commit` carries how many log lines existed at that moment, so a
+ * test can tell whether the audit event came after it.
+ */
+const recordingSession = (lines: string[] = []) => {
+  const steps: Array<{ step: 'begin' | 'commit' | 'rollback' | 'revoke'; lines: number }> = []
+  const record = (step: (typeof steps)[number]['step']) => steps.push({ step, lines: lines.length })
+  const tx: TXManager = {
+    withTransaction: async <T>(fn: () => Promise<T>) => {
+      record('begin')
+      try {
+        const result = await fn()
+        record('commit')
+        return result
+      } catch (error) {
+        record('rollback')
+        throw error
+      }
+    },
+  }
+  const revokedIds: string[] = []
+  const sessionRevoker = {
+    endAllSessions: async (accountId: string) => {
+      record('revoke')
+      revokedIds.push(accountId)
+      return { session_version: 1, ended: 1 }
+    },
+  } as unknown as UserSessionRevoker
+  return { tx, sessionRevoker, steps, revokedIds }
+}
+
+const makeService = (
+  mutations: UserMutations,
+  logger = capturingLogger().logger,
+  session = recordingSession()
+) =>
   new UserService({
     logger,
-    tx: {} as TXManager,
+    tx: session.tx,
     mailer: {} as Mailer,
     queries: {} as UserQueries,
     mutations,
+    app: { session: { sessionRevoker: session.sessionRevoker } },
   })
 
 const admin = (abilities = ['users:edit']) => new AdminAuth(uuidv7(), abilities)
@@ -128,6 +166,55 @@ describe('UserService.unlinkLtiIdentity', () => {
       (error: unknown) => error instanceof CoreError && error.code === 'ERR_VERSION_CONFLICT'
     )
     assert.equal(auditLines(lines).length, 0)
+  })
+
+  it('ends every session in the same transaction as a changed row, then audits after commit', async () => {
+    const { logger, lines } = capturingLogger()
+    const row = linkedRow()
+    const session = recordingSession(lines)
+    const { mutations, calls } = fakeMutations(row)
+
+    await makeService(mutations, logger, session).unlinkLtiIdentity(admin(), requestFor(row))
+
+    assert.deepEqual(
+      session.steps.map(({ step }) => step),
+      ['begin', 'revoke', 'commit']
+    )
+    assert.equal(calls.length, 1, 'the update ran inside the transaction')
+    assert.deepEqual(session.revokedIds, [row.id])
+    const commit = session.steps.find(({ step }) => step === 'commit')
+    const auditIndex = lines.findIndex((line) => line.includes('lti identity unlinked'))
+    assert.ok(commit != null && auditIndex >= commit.lines, 'the audit event follows the commit')
+  })
+
+  it('ends no session for an already unlinked account, and opens no transaction', async () => {
+    const row: Row = { id: uuidv7(), vid: 5, lti_iss: null, lti_sub: null }
+    const session = recordingSession()
+
+    await makeService(fakeMutations(row).mutations, undefined, session).unlinkLtiIdentity(
+      admin(),
+      requestFor(row)
+    )
+
+    assert.deepEqual(session.steps, [])
+  })
+
+  it('ends no session on a version conflict', async () => {
+    const row = linkedRow()
+    const session = recordingSession()
+
+    await assert.rejects(
+      makeService(fakeMutations(row).mutations, undefined, session).unlinkLtiIdentity(admin(), {
+        ...requestFor(row),
+        vid: row.vid - 1,
+      }),
+      (error: unknown) => error instanceof CoreError && error.code === 'ERR_VERSION_CONFLICT'
+    )
+    assert.deepEqual(session.revokedIds, [])
+    assert.deepEqual(
+      session.steps.map(({ step }) => step),
+      ['begin', 'commit']
+    )
   })
 
   it('refuses when the identity changed since the page was loaded', async () => {
