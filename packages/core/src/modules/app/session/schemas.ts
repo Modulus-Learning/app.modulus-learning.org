@@ -141,7 +141,10 @@ export const googleOAuthCredentialsSchema = z.object({
     scope: z.string().optional(),
   }),
   remember_me: z.boolean(),
+  // An account link: the signed-in learner and the session the host verified.
+  // Core links only while that session is still live.
   user_id: z.uuid().optional(),
+  session_id: z.uuid().optional(),
   ip_address: z.union([z.ipv4(), z.ipv6()]).optional(),
 })
 
@@ -157,7 +160,10 @@ export const githubOAuthCredentialsSchema = z.object({
     token_type: z.string(),
   }),
   remember_me: z.boolean(),
+  // An account link: the signed-in learner and the session the host verified.
+  // Core links only while that session is still live.
   user_id: z.uuid().optional(),
+  session_id: z.uuid().optional(),
   ip_address: z.union([z.ipv4(), z.ipv6()]).optional(),
 })
 

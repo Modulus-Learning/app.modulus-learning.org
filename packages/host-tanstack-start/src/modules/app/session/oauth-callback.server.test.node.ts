@@ -270,6 +270,52 @@ describe('OAuth callback source', () => {
   })
 })
 
+describe('OAuth account link', () => {
+  const SESSION = {
+    sid: '0193f5a0-0000-7000-8000-000000000001',
+    user: { id: '0193f5a0-0000-7000-8000-0000000000aa' },
+  }
+
+  test.each([
+    ['github', githubCallback, mocks.signInGithub],
+    ['google', googleCallback, mocks.signInGoogle],
+  ] as const)(
+    '%s: a verified learner session sends its user and session ids to core',
+    async (_provider, callback, signIn) => {
+      mocks.getCookie.mockReturnValue(encodeOAuthStateCookie(CSRF, false))
+      mocks.getUserSessionState.mockResolvedValue({
+        status: 'valid',
+        session: SESSION,
+        expiresAtMs: 0,
+        sessionVersion: 3,
+      })
+
+      await callback(CSRF)
+
+      expect(signIn.mock.calls[0]?.[1]).toMatchObject({
+        user_id: SESSION.user.id,
+        session_id: SESSION.sid,
+      })
+    }
+  )
+
+  test.each([
+    ['github', githubCallback, mocks.signInGithub],
+    ['google', googleCallback, mocks.signInGoogle],
+  ] as const)(
+    '%s: without a session, no link is requested',
+    async (_provider, callback, signIn) => {
+      mocks.getCookie.mockReturnValue(encodeOAuthStateCookie(CSRF, true))
+
+      await callback(CSRF)
+
+      const credentials = signIn.mock.calls[0]?.[1] as Record<string, unknown>
+      expect(credentials).not.toHaveProperty('user_id')
+      expect(credentials).not.toHaveProperty('session_id')
+    }
+  )
+})
+
 describe('OAuth callback state check', () => {
   const encodeState = (value: unknown) =>
     encodeURIComponent(Buffer.from(JSON.stringify(value)).toString('base64'))

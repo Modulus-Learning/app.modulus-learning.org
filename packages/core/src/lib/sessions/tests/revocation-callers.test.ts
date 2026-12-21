@@ -115,6 +115,7 @@ const oauthDeps = () => ({
   logger: kit.logger,
   config: kit.config,
   sessionIssuer: kit.user.issuer,
+  sessionStore: kit.user.store,
   queries: new SessionQueries(repoDeps()),
   mutations: new SessionMutations(repoDeps()),
 })

@@ -154,11 +154,16 @@ const completeSignIn = async (
   if (state.status === 'unavailable') {
     return redirectTo(request, `${source}?error=unavailable&source=${provider}`)
   }
-  const currentUserId = state.status === 'valid' ? state.session.user.id : undefined
+  // A verified learner session makes this an account link. Core links only
+  // while that session is still live, and the new session keeps its Remember
+  // me. A sign-in takes the form's choice, carried in the state cookie.
+  const link =
+    state.status === 'valid'
+      ? { user_id: state.session.user.id, session_id: state.session.sid }
+      : {}
   const core = await getCoreCommands()
   const ctx = getCoreRequestContext()
-  // The sign-in form's Remember me choice, carried in the state cookie.
-  const credentials = { remember_me: rememberMe, user_id: currentUserId }
+  const credentials = { remember_me: rememberMe, ...link }
   const result =
     provider === 'github'
       ? await core.app.session.signInGithub(ctx, {

@@ -8,10 +8,11 @@ import {
   ERR_NO_OTHER_SIGN_IN,
   ERR_OTHER_LINKED_ACCOUNT,
 } from '../errors.js'
+import { requireLinkSession } from './link-session.js'
 import type { Config } from '@/config.js'
 import type { UserAuth } from '@/lib/auth.js'
 import type { CoreLogger } from '@/lib/logger.js'
-import type { SessionMutations, SessionQueries } from '../repository/index.js'
+import type { SessionMutations, SessionQueries, UserSessionStore } from '../repository/index.js'
 import type { GoogleOAuthCredentials, GoogleTokens, UserTokens } from '../schemas.js'
 import type { UserSessionIssuer } from './session.js'
 
@@ -26,6 +27,7 @@ interface GoogleUserInfo {
 export class GoogleSignInService extends BaseService {
   private config: Config
   private sessionIssuer: UserSessionIssuer
+  private sessionStore: UserSessionStore
   private queries: SessionQueries
   private mutations: SessionMutations
 
@@ -33,12 +35,14 @@ export class GoogleSignInService extends BaseService {
     logger: CoreLogger
     config: Config
     sessionIssuer: UserSessionIssuer
+    sessionStore: UserSessionStore
     queries: SessionQueries
     mutations: SessionMutations
   }) {
     super(deps.logger, 'app', 'session')
     this.config = deps.config
     this.sessionIssuer = deps.sessionIssuer
+    this.sessionStore = deps.sessionStore
     this.queries = deps.queries
     this.mutations = deps.mutations
   }
@@ -174,13 +178,21 @@ export class GoogleSignInService extends BaseService {
       })
     }
 
+    // An account link needs the linking session to be live still, and keeps its
+    // Remember me. A sign-in takes the form's choice.
+    const rememberMe =
+      credentials.user_id != null
+        ? (await requireLinkSession(this.sessionStore, this.logger, user, credentials.session_id))
+            .rememberMe
+        : credentials.remember_me
+
     await this.mutations.updateUser(user, {
       // TODO: Should we update last_login_ip as well, or any other fields?  Reset failed
       // login attempts?
       last_login: new Date(),
       last_provider: 'google',
       google_id: googleUserInfo.id, // TODO: Should this come before the 'user-is-enabled' check above?
-      remember_me: credentials.remember_me,
+      remember_me: rememberMe,
     })
 
     this.logger.info(
@@ -206,7 +218,7 @@ export class GoogleSignInService extends BaseService {
       accountId: user.id,
       observedVersion: user.session_version,
       origin: 'google',
-      rememberMe: credentials.remember_me,
+      rememberMe,
     })
     return tokens
   }

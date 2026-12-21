@@ -154,6 +154,7 @@ Every sign-in path calls `SessionIssuer.issue`:
 | --- | --- | --- |
 | Learner password sign-in (`PasswordSignInService`) | `password` | from the form |
 | Google or GitHub sign-in | `google` / `github` | from the form |
+| Google or GitHub account link | `google` / `github` | from the linking session |
 | Self-registration | `registration` | no |
 | LTI resource-link, deep-link and dashboard launches (`LtiSignInService`) | `lti` | no |
 | Admin password sign-in | `password` | from the form |
@@ -171,6 +172,16 @@ enabled, that its version is unchanged, that the password hash is the one the
 sign-in verified, and for an LTI launch that the account is still linked to the
 launch's issuer and subject. A sign-in that verified the old password while a
 password change committed is refused with `ERR_UNAUTHORIZED`.
+
+An **account link** is a Google or GitHub sign-in made while a learner session
+is live: the OAuth callback passes that session's `user_id` and `session_id`.
+Just before it writes the provider id, the sign-in service reads the session
+again (`requireLinkSession`). The session must still be live, belong to that
+account, and be at the version the account read saw; otherwise nothing is
+linked and no session is issued. The new session keeps the linking session's
+Remember me, since the link form doesn't ask. A revocation that commits
+between that read and the provider write still stops the new session, but the
+link stays.
 
 The new row starts at generation 1 with an absolute deadline, `expires_at`, of
 48 hours for an LTI session, 30 days for any other learner session, and 7 days

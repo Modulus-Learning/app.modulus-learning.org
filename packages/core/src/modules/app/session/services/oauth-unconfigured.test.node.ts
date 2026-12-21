@@ -7,7 +7,7 @@ import { createCoreLogger } from '@/lib/logger.js'
 import { GithubSignInService } from './github-oauth.js'
 import { GoogleSignInService } from './google-oauth.js'
 import type { Config } from '@/config.js'
-import type { SessionMutations, SessionQueries } from '../repository/index.js'
+import type { SessionMutations, SessionQueries, UserSessionStore } from '../repository/index.js'
 import type { UserSessionIssuer } from './session.js'
 
 // An instance started without OAuth configuration (core `oauth` is optional,
@@ -42,6 +42,7 @@ describe('oauth sign-in without oauth configuration', () => {
     logger: createCoreLogger({ pinoLogger: pino({ level: 'silent' }) }),
     config: { oauth: undefined } as unknown as Config,
     sessionIssuer: unreachable as UserSessionIssuer,
+    sessionStore: unreachable as UserSessionStore,
     queries: unreachable as SessionQueries,
     mutations: unreachable as SessionMutations,
   }

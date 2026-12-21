@@ -183,6 +183,7 @@ describe('OAuth sign-in', () => {
       logger: silentLogger(),
       config: kit.config,
       sessionIssuer: kit.user.issuer,
+      sessionStore: kit.user.store,
       ...sessionRepos(),
     })
     Object.assign(service, {
@@ -211,6 +212,7 @@ describe('OAuth sign-in', () => {
       logger: silentLogger(),
       config: kit.config,
       sessionIssuer: kit.user.issuer,
+      sessionStore: kit.user.store,
       ...sessionRepos(),
     })
     Object.assign(service, {
@@ -229,6 +231,135 @@ describe('OAuth sign-in', () => {
       lifetimeMs: 30 * DAY,
     })
   })
+})
+
+describe('OAuth account link', () => {
+  const GOOGLE_ID = 'google-link-1'
+  const GITHUB_ID = 9191
+
+  const providers = {
+    google: {
+      column: 'google_id' as const,
+      linked: GOOGLE_ID,
+      signIn: (credentials: { remember_me: boolean; user_id?: string; session_id?: string }) => {
+        const service = new GoogleSignInService({
+          logger: silentLogger(),
+          config: kit.config,
+          sessionIssuer: kit.user.issuer,
+          sessionStore: kit.user.store,
+          ...sessionRepos(),
+        })
+        Object.assign(service, {
+          getGoogleUserInfo: async () => ({
+            id: GOOGLE_ID,
+            email: 'linked@google.test',
+            name: 'Linked Learner',
+            given_name: 'Linked',
+            family_name: 'Learner',
+          }),
+        })
+        return service.signInGoogle({ tokens: {}, ...credentials })
+      },
+    },
+    github: {
+      column: 'github_id' as const,
+      linked: GITHUB_ID,
+      signIn: (credentials: { remember_me: boolean; user_id?: string; session_id?: string }) => {
+        const service = new GithubSignInService({
+          logger: silentLogger(),
+          config: kit.config,
+          sessionIssuer: kit.user.issuer,
+          sessionStore: kit.user.store,
+          ...sessionRepos(),
+        })
+        Object.assign(service, {
+          getGithubUserInfo: async () => ({ id: GITHUB_ID, name: 'Linked Learner' }),
+        })
+        return service.signInGithub({
+          tokens: { access_token: 'token', scope: 'user:email', token_type: 'bearer' },
+          ...credentials,
+        })
+      },
+    },
+  }
+
+  /** A learner with no provider linked, signed in with a password session. */
+  const signedInLearner = async (rememberMe: boolean) => {
+    const userId = await seedLearner()
+    const issued = await kit.user.issuer.issue({
+      accountId: userId,
+      observedVersion: 1,
+      origin: 'password',
+      rememberMe,
+    })
+    return { userId, issued }
+  }
+
+  const providerColumn = async (userId: string, column: 'google_id' | 'github_id') => {
+    const [user] = await h.db.select().from(users).where(eq(users.id, userId))
+    return user?.[column]
+  }
+
+  const isUnauthorized = (error: unknown) => {
+    assert.ok(error instanceof CoreError)
+    assert.equal(error.code, ErrorCodes.UNAUTHORIZED)
+    return true
+  }
+
+  for (const [name, provider] of Object.entries(providers)) {
+    for (const rememberMe of [true, false]) {
+      it(`${name}: a link keeps the linking session's remember_me ${rememberMe}, not the form's`, async () => {
+        const { userId, issued } = await signedInLearner(rememberMe)
+
+        const tokens = await provider.signIn({
+          remember_me: !rememberMe,
+          user_id: userId,
+          session_id: issued.sessionId,
+        })
+
+        await assertSession(tokens, { userId, origin: name, rememberMe, lifetimeMs: 30 * DAY })
+        assert.equal(await providerColumn(userId, provider.column), provider.linked)
+      })
+    }
+
+    it(`${name}: a revocation after the host verified the session links nothing`, async () => {
+      const { userId, issued } = await signedInLearner(true)
+      // A password reset commits between the host's check and core's reads.
+      await h.tx.withTransaction(() => kit.user.revoker.endAllSessions(userId))
+
+      await assert.rejects(
+        provider.signIn({ remember_me: true, user_id: userId, session_id: issued.sessionId }),
+        isUnauthorized
+      )
+
+      assert.equal(await providerColumn(userId, provider.column), null)
+      assert.equal((await h.db.select().from(userSessions)).length, 1)
+    })
+
+    it(`${name}: a signed-out linking session links nothing`, async () => {
+      const { userId, issued } = await signedInLearner(true)
+      await kit.user.revoker.endSession(issued.tokens.refresh.token)
+
+      await assert.rejects(
+        provider.signIn({ remember_me: true, user_id: userId, session_id: issued.sessionId }),
+        isUnauthorized
+      )
+      assert.equal(await providerColumn(userId, provider.column), null)
+    })
+
+    it(`${name}: a link without a session id, or with another learner's, links nothing`, async () => {
+      const { userId } = await signedInLearner(true)
+      const other = await signedInLearner(true)
+
+      for (const session_id of [undefined, other.issued.sessionId]) {
+        await assert.rejects(
+          provider.signIn({ remember_me: true, user_id: userId, session_id }),
+          isUnauthorized
+        )
+      }
+      assert.equal(await providerColumn(userId, provider.column), null)
+    })
+  }
 })
 
 describe('self-registration', () => {
