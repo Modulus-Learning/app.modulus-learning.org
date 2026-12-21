@@ -11,6 +11,7 @@ import {
   hasModulusTables,
   readLedger,
   recordScripts,
+  runScript,
   withPublicSearchPath,
   withSchemaLock,
 } from './ledger.js'
@@ -82,7 +83,7 @@ export const upgradeSchema = async (
     await withPublicSearchPath(client, async () => {
       for (const script of pending) {
         log(`applying ${script.name}`)
-        await client.query(script.sql)
+        await runScript(client, script.sql)
         await recordScripts(client, [script])
       }
     })

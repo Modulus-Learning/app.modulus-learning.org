@@ -21,13 +21,13 @@ const fakeClient = ({
 }: {
   ledger: { name: string; checksum: string }[] | null
   hasTables: boolean
-  failOn?: string
+  failOn?: string | string[]
 }) => {
   const sent: string[] = []
   const client = {
     query: async (text: string) => {
       sent.push(text)
-      if (failOn != null && text === failOn) throw new Error('script failed')
+      if ([failOn ?? []].flat().includes(text)) throw new Error(`script failed: ${text}`)
       if (text.includes("to_regclass('modulus.schema_scripts')")) {
         return { rows: [{ ok: ledger != null }] }
       }
@@ -79,6 +79,21 @@ describe('upgradeSchema', () => {
     expect(indexOf(sent, SET)).toBeLessThan(indexOf(sent, '-- first script'))
     expect(indexOf(sent, RESET)).toBeGreaterThan(indexOf(sent, '-- first script'))
     expect(sent).not.toContain('-- second script')
+  })
+
+  test('rolls back a failed script, and reports its error when the cleanup fails too', async () => {
+    const { client, sent } = fakeClient({
+      ledger: [],
+      hasTables: true,
+      failOn: ['-- first script', RESET, 'SELECT pg_advisory_unlock($1)'],
+    })
+
+    await expect(upgradeSchema(client, scripts, () => {})).rejects.toThrow(
+      'script failed: -- first script'
+    )
+
+    expect(indexOf(sent, 'ROLLBACK')).toBeGreaterThan(indexOf(sent, '-- first script'))
+    expect(indexOf(sent, 'ROLLBACK')).toBeLessThan(indexOf(sent, RESET))
   })
 
   test('pins nothing when there is nothing to apply', async () => {
