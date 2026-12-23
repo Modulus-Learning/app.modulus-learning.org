@@ -52,6 +52,10 @@
   .component--theme-switch .light {
     transition: opacity 0.2s ease-in-out;
     position: absolute;
+    /* Centre the icon on the point this box spins around. */
+    display: flex;
+    align-items: center;
+    justify-content: center;
     margin: 0;
     padding: 0;
     width: 24px;
