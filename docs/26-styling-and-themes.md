@@ -102,17 +102,24 @@ export const modulus = (): Plugin => ({
   config: () => ({
     // …
     css: { postcss: { plugins: [modulusLayerOrder()] } },
+    build: { cssCodeSplit: false },
   }),
 })
 ```
+
+The preset also turns off CSS code splitting, so a production build has one
+stylesheet, linked from the root route. TanStack Start links per-route CSS only
+for route files it splits itself, and the packaged route factories lazy-load
+their own pages. With split CSS, those pages would show unstyled until their
+JavaScript loaded.
 
 The preset sets the PostCSS plugin inline. Vite merges it with any inline
 plugins in your `vite.config.ts`. An inline PostCSS configuration also stops
 Vite reading `postcss.config.*` files, so an installation that has one moves
 those plugins into `vite.config.ts`. Keep Vite's default CSS transformer: with
 `css.transformer: 'lightningcss'`, Vite skips PostCSS, the plugin never runs,
-and a production chunk can establish a partial order that places the Modulus
-layers above `utilities`.
+and the production stylesheet can establish a partial order that places the
+Modulus layers above `utilities`.
 
 ## Theme Contexts
 

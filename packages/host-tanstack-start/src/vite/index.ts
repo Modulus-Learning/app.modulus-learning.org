@@ -60,8 +60,15 @@ export const hostClientDependencies = [
  * inlined through SSR so Start's compiler sees packaged server functions,
  * native packages kept external, `@infonomic/uikit` (which imports its own
  * CSS) taken through Vite's pipeline in dev, the host package's browser
- * dependencies pre-bundled in dev (`hostClientDependencies`), and the Modulus
- * layer-order statement prepended to every stylesheet.
+ * dependencies pre-bundled in dev (`hostClientDependencies`), the Modulus
+ * layer-order statement prepended to every stylesheet, and one stylesheet for
+ * the whole client build.
+ *
+ * CSS code splitting is off because Start links a route's CSS chunks only when
+ * its own compiler split the route file. The packaged route factories lazy-load
+ * their pages themselves, so Start never sees those chunks: the server would
+ * send the page without its component CSS, and it would show unstyled until
+ * the page's JavaScript loaded. The single stylesheet is linked from the root.
  *
  * The PostCSS plugin is set inline (`css.postcss`), which Vite merges with a
  * host's own inline plugins. An inline PostCSS config also stops Vite reading
@@ -80,6 +87,7 @@ export const modulus = (): Plugin => ({
       include: hostClientDependencies.map((dependency) => `${hostPackage} > ${dependency}`),
     },
     css: { postcss: { plugins: [modulusLayerOrder()] } },
+    build: { cssCodeSplit: false },
   }),
 })
 

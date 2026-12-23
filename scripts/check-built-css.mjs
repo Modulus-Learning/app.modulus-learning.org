@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Check a host's built client CSS against the Modulus CSS layer contract:
 //
+// - the build has one stylesheet: Start does not link the CSS chunks of
+//   packaged lazy pages, so split CSS shows those pages unstyled until their
+//   JavaScript loads;
 // - every stylesheet establishes the full Modulus layer order first, so a
 //   chunk that reaches the browser first (kit-only chunks included) cannot fix
 //   a partial order;
@@ -39,6 +42,10 @@ const sheets = readdirSync(dir)
   .map((name) => ({ name, css: readFileSync(join(dir, name), 'utf8') }))
 const failures = []
 if (sheets.length === 0) failures.push(`no .css files in ${dir}`)
+if (sheets.length > 1)
+  failures.push(
+    `expected one stylesheet (build.cssCodeSplit: false), found ${sheets.length}: ${sheets.map((sheet) => sheet.name).join(', ')}`
+  )
 
 // Minifiers fold the prelude into layer blocks, so compare first appearances,
 // read from real top-level `@layer` statements and blocks (not comments).

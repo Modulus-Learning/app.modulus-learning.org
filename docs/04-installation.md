@@ -141,8 +141,9 @@ export default defineConfig({
 `modulus()` also registers a PostCSS plugin that declares Modulus's CSS layer
 order at the top of every stylesheet. It sets `css.postcss` inline, so Vite no
 longer reads a `postcss.config.*` file; put any PostCSS plugins you need in
-`vite.config.ts`. [Styling and Themes](./26-styling-and-themes.md) explains the
-layer order.
+`vite.config.ts`. It also builds all client CSS into one stylesheet, so packaged
+pages are styled from the first paint. [Styling and Themes](./26-styling-and-themes.md)
+explains both.
 
 ### 3. Add the Entry Files
 
