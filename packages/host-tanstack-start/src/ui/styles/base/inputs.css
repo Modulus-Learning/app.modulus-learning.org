@@ -18,6 +18,16 @@
   utilities;
 
 @layer modulus-base {
+  /*
+   * Inter's contextual alternates raise an `@` that follows a digit or a capital
+   * and lower it again once a lowercase letter follows, so the `@` in
+   * `name.1@example.edu` jumped about 2px while it was being typed.
+   */
+  input,
+  textarea {
+    font-variant-ligatures: no-contextual;
+  }
+
   .custom-select {
     color: #222222;
     display: inline-block;
