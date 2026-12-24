@@ -1,5 +1,13 @@
 # @modulus-learning/core
 
+## 0.14.1
+
+### Patch Changes
+
+- fixed packaged pages in **`@modulus-learning/host-tanstack-start`** showing unstyled on a full page load, along with two small visual glitches in text inputs and the theme switch
+- Updated dependencies
+  - @modulus-learning/lti@0.14.1
+
 ## 0.14.0
 
 ### Minor Changes

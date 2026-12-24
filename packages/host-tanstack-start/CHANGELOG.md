@@ -1,5 +1,17 @@
 # @modulus-learning/host-tanstack-start
 
+## 0.14.1
+
+### Patch Changes
+
+- 21fa6a4: centred the sun and moon icons in the theme switch, so they spin around their own centre instead of a point 1px off in each direction
+- fixed packaged pages in **`@modulus-learning/host-tanstack-start`** showing unstyled on a full page load, along with two small visual glitches in text inputs and the theme switch
+- 1db39cc: fixed packaged pages showing unstyled for a moment on a full page load, including a large chevron on the admin sign-in page. The `modulus()` Vite preset now builds all client CSS into one stylesheet, which the server links on every page
+- 4f9f3bb: fixed the `@` in an email address moving about 2px up or down while it is typed, by turning off Inter's contextual alternates in text inputs
+- Updated dependencies
+  - @modulus-learning/core@0.14.1
+  - @modulus-learning/lti@0.14.1
+
 ## 0.14.0
 
 ### Minor Changes
